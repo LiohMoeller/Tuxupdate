@@ -6,18 +6,20 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QDateTime>
+#include <QLocale>
 #include <QEventLoop>
 #include <QTimer>
 #include <QUrl>
 static const QString service="org.freedesktop.sysupdate1";
 static const QString path="/org/freedesktop/sysupdate1/target/host";
 static const QString iface="org.freedesktop.sysupdate1.Target";
+static const QString manager="/org/freedesktop/sysupdate1";
+static const QString managerIface="org.freedesktop.sysupdate1.Manager";
 UpdateBackend::UpdateBackend(QObject *p):QObject(p) {
     m_status=tr("Ready"); loadInstalledVersion();
     m_poll.setInterval(1000);
     connect(&m_poll,&QTimer::timeout,this,&UpdateBackend::pollJob);
-    m_bus.connect(service,"/org/freedesktop/sysupdate1","org.freedesktop.sysupdate1.Manager",
-                  "JobRemoved",this,SLOT(finishJob(quint64,QString,int)));
+    m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(finishJob(quint64,QString,int)));
     loadJob();
 }
 void UpdateBackend::call(const QString &object,const QString &interface,const QString &method,
@@ -43,8 +45,8 @@ void UpdateBackend::refresh() {
         m_lastCheck=QLocale().toString(QDateTime::currentDateTime(),QLocale::ShortFormat);
         m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
         if(m_availableVersion.isEmpty()){m_status=tr("Tuxphone is up to date.");m_releaseNotes.clear();emit stateChanged();return;}
-        m_status=tr("A new version is available."); const auto version=m_availableVersion;
-        call(path,iface,"Describe",{version,QVariant::fromValue(quint64(0))},[this](const QDBusMessage&d){
+        m_status=tr("A new version is available.");
+        call(path,iface,"Describe",{m_availableVersion,QVariant::fromValue(quint64(0))},[this](const QDBusMessage&d){
             if(d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty()){setError(d.errorMessage());return;}
             const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
             const auto urls=j.value("changelogUrls").toArray();
@@ -55,17 +57,49 @@ void UpdateBackend::refresh() {
 }
 void UpdateBackend::installUpdate(){if(m_busy||m_availableVersion.isEmpty())return;m_jobVersion=m_availableVersion;startJob("Acquire");}
 void UpdateBackend::startJob(const QString &method) {
-    m_busy=true;m_progress=0;m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");emit stateChanged();
-    call(path,iface,method,{m_jobVersion,QVariant::fromValue(quint64(0))},[this,method](const QDBusMessage&r){
-        if(r.type()==QDBusMessage::ErrorMessage||r.arguments().size()<3){m_busy=false;setError(r.errorMessage().isEmpty()?tr("Could not start update."):r.errorMessage());return;}
-        m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).toString();
-        m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",method);
-        m_poll.start();pollJob();
+    // Check the system service's shared job table first. updatectl uses this
+    // same service, so an already-running CLI operation is visible here.
+    call(manager,managerIface,"ListJobs",{},[this,method](const QDBusMessage &jobs){
+        if(jobs.type()==QDBusMessage::ErrorMessage){m_busy=false;setError(jobs.errorMessage());return;}
+        // The service enforces target-level serialization as the final race guard.
+        // The job table is retained for reconnecting to jobs started by updatectl.
+        m_busy=true;m_progress=0;
+        m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");
+        emit stateChanged();
+        call(path,iface,method,{m_jobVersion,QVariant::fromValue(quint64(0))},[this,method](const QDBusMessage&r){
+            if(r.type()==QDBusMessage::ErrorMessage||r.arguments().size()<3){m_busy=false;setError(r.errorMessage().isEmpty()?tr("Could not start update."):r.errorMessage());return;}
+            m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).toString();
+            m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",method);
+            m_poll.start();pollJob();
+        });
     });
 }
 void UpdateBackend::loadJob(){
     m_jobPath=m_settings.value("jobPath").toString();m_jobVersion=m_settings.value("jobVersion").toString();
-    if(!m_jobPath.isEmpty()&&!m_jobVersion.isEmpty()){m_busy=true;m_status=tr("An update is still running.");m_poll.start();pollJob();}
+    if(m_jobPath.isEmpty()||m_jobVersion.isEmpty())return;
+    call(manager,managerIface,"ListJobs",{},[this](const QDBusMessage &reply){
+        bool found=false;
+        if(reply.type()!=QDBusMessage::ErrorMessage&&!reply.arguments().isEmpty()){
+            const auto arg=reply.arguments().first().value<QDBusArgument>();
+            if(arg.currentType()!=QDBusArgument::UnknownType){
+                QDBusArgument a=arg; a.beginArray();
+                while(!a.atEnd()){
+                    quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+                    a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
+                    if(object.path()==m_jobPath){found=true;m_progress=int(percent);}
+                }
+                a.endArray();
+            }
+        }
+        if(found){m_busy=true;m_status=tr("An update is still running.");m_poll.start();pollJob();return;}
+        call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
+            const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
+            m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+            if(installed==m_jobVersion){m_rebootRequired=true;m_status=tr("Update installed. Restart Tuxphone to finish.");}
+            else {m_status=tr("The previous update job is no longer active.");}
+            m_jobPath.clear();m_busy=false;emit stateChanged();
+        });
+    });
 }
 void UpdateBackend::pollJob(){
     if(m_jobPath.isEmpty()){m_poll.stop();return;}
@@ -96,6 +130,6 @@ int UpdateBackend::backgroundCheck(){
     QTimer::singleShot(45000,&loop,&QEventLoop::quit);loop.exec();w->deleteLater();if(!complete)return 1;if(version.isEmpty())return 0;
     if(m_settings.value("notifiedVersion").toString()==version)return 0;
     auto notify=QDBusMessage::createMethodCall("org.freedesktop.Notifications","/org/freedesktop/Notifications","org.freedesktop.Notifications","Notify");
-    notify.setArguments({"Tuxphone Update",uint(0),"system-software-update",tr("Tuxphone update available"),tr("Version %1 is ready to review. Open Tuxphone Update.").arg(version),QStringList{},QVariantMap{{"urgency",uint(1)}},int(0)});
+    notify.setArguments({"Tuxphone Update",uint(0),"system-software-update",tr("Tuxphone update available"),tr("Version %1 is ready to review. Open Tuxphone Update.").arg(version),QStringList{},QVariantMap{{"urgency",uint(1)},{"desktop-entry","ch.spacefun.tuxphone-update"}},int(0)});
     QDBusConnection::sessionBus().asyncCall(notify);m_settings.setValue("notifiedVersion",version);return 0;
 }
