@@ -5,6 +5,7 @@
 #include <QSettings>
 #include <QTimer>
 #include <functional>
+class QEventLoop;
 class UpdateBackend final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString installedVersion READ installedVersion NOTIFY stateChanged)
