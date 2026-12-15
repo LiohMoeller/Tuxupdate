@@ -1,0 +1,62 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+Kirigami.ApplicationWindow {
+    id: root
+    title: qsTr("Tuxphone Update")
+    minimumWidth: 320; minimumHeight: 480
+    pageStack.initialPage: mainPage
+    globalDrawer: Kirigami.GlobalDrawer {
+        title: qsTr("Tuxphone Update")
+        actions: [
+            Kirigami.Action { text: qsTr("Updates"); icon.name: "system-software-update"; onTriggered: pageStack.pop(mainPage) },
+            Kirigami.Action { text: qsTr("Settings"); icon.name: "settings-configure"; onTriggered: pageStack.push(settingsPage) }
+        ]
+    }
+    Component {
+        id: mainPage
+        Kirigami.ScrollablePage {
+            title: qsTr("System update")
+            ColumnLayout {
+                width: parent.width; spacing: Kirigami.Units.largeSpacing
+                Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
+                Kirigami.Icon { source: updateBackend.rebootRequired ? "system-reboot" : "system-software-update"; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 84; Layout.preferredHeight: 84 }
+                Label {
+                    text: updateBackend.rebootRequired ? qsTr("Update installed") : updateBackend.updateAvailable ? qsTr("An update is available") : updateBackend.busy ? updateBackend.status : qsTr("Your Tuxphone is up to date")
+                    font.pixelSize: Kirigami.Theme.defaultFont.pixelSize*1.3; font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true
+                }
+                Label { text: qsTr("Installed version: %1").arg(updateBackend.installedVersion); color: Kirigami.Theme.disabledTextColor; Layout.alignment: Qt.AlignHCenter }
+                Label { visible: updateBackend.updateAvailable; text: qsTr("Available version: %1").arg(updateBackend.availableVersion); Layout.alignment: Qt.AlignHCenter }
+                ProgressBar { visible: updateBackend.busy||updateBackend.rebootRequired; Layout.fillWidth: true; from: 0; to: 100; value: updateBackend.progress }
+                Label { visible: updateBackend.busy; text: updateBackend.status; wrapMode: Text.Wrap; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
+                Label { visible: !!updateBackend.errorString; text: updateBackend.errorString; color: Kirigami.Theme.negativeTextColor; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Label { visible: !!updateBackend.releaseNotes; text: updateBackend.releaseNotes; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Button { visible: updateBackend.updateAvailable&&!updateBackend.busy; text: qsTr("Download and install"); icon.name: "download"; Layout.fillWidth: true; onClicked: confirmDialog.open() }
+                Button { visible: updateBackend.rebootRequired; text: qsTr("Restart now"); icon.name: "system-reboot"; Layout.fillWidth: true; onClicked: rebootDialog.open() }
+                Button { visible: !updateBackend.busy&&!updateBackend.rebootRequired; text: qsTr("Check for updates"); icon.name: "view-refresh"; Layout.fillWidth: true; onClicked: updateBackend.refresh() }
+                Label { text: updateBackend.lastCheck.length?qsTr("Last checked: %1").arg(updateBackend.lastCheck):""; color: Kirigami.Theme.disabledTextColor; Layout.alignment: Qt.AlignHCenter }
+                Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
+            }
+        }
+    }
+    Kirigami.Page {
+        id: settingsPage; title: qsTr("Settings")
+        ColumnLayout { anchors.fill: parent
+            Label { text: qsTr("Automatic update checks are handled by a systemd user timer."); wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Label { text: qsTr("Downloads and installation always require your confirmation."); wrapMode: Text.Wrap; Layout.fillWidth: true }
+        }
+    }
+    Kirigami.PromptDialog {
+        id: confirmDialog; title: qsTr("Install system update?")
+        subtitle: qsTr("Download and install version %1? Your personal files are kept.").arg(updateBackend.availableVersion)
+        standardButtons: Dialog.Ok|Dialog.Cancel; onAccepted: updateBackend.installUpdate()
+    }
+    Kirigami.PromptDialog {
+        id: rebootDialog; title: qsTr("Restart Tuxphone?")
+        subtitle: qsTr("The update is installed. Restart to start the new version.")
+        standardButtons: Dialog.Ok|Dialog.Cancel; onAccepted: updateBackend.reboot()
+    }
+    Component.onCompleted: updateBackend.refresh()
+}

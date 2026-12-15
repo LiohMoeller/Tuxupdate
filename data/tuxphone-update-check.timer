@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Tuxphone update check
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1d
+RandomizedDelaySec=30min
+Persistent=true
+Unit=tuxphone-update-check.service
+[Install]
+WantedBy=timers.target

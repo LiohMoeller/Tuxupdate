@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Tuxphone Update
+Comment=Keep Tuxphone up to date
+Exec=tuxphone-update
+Icon=ch.spacefun.tuxphone-update
+Terminal=false
+Type=Application
+Categories=System;Settings;

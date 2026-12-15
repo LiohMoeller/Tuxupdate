@@ -1,0 +1,56 @@
+#pragma once
+#include <QObject>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QSettings>
+#include <QTimer>
+#include <functional>
+class UpdateBackend final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString installedVersion READ installedVersion NOTIFY stateChanged)
+    Q_PROPERTY(QString availableVersion READ availableVersion NOTIFY stateChanged)
+    Q_PROPERTY(QString status READ status NOTIFY stateChanged)
+    Q_PROPERTY(int progress READ progress NOTIFY stateChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
+    Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY stateChanged)
+    Q_PROPERTY(bool rebootRequired READ rebootRequired NOTIFY stateChanged)
+    Q_PROPERTY(QString lastCheck READ lastCheck NOTIFY stateChanged)
+    Q_PROPERTY(QString releaseNotes READ releaseNotes NOTIFY stateChanged)
+    Q_PROPERTY(QString errorString READ errorString NOTIFY stateChanged)
+public:
+    explicit UpdateBackend(QObject *parent=nullptr);
+    QString installedVersion() const { return m_installedVersion; }
+    QString availableVersion() const { return m_availableVersion; }
+    QString status() const { return m_status; }
+    int progress() const { return m_progress; }
+    bool busy() const { return m_busy; }
+    bool updateAvailable() const { return !m_availableVersion.isEmpty(); }
+    bool rebootRequired() const { return m_rebootRequired; }
+    QString lastCheck() const { return m_lastCheck; }
+    QString releaseNotes() const { return m_releaseNotes; }
+    QString errorString() const { return m_error; }
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void installUpdate();
+    Q_INVOKABLE void reboot();
+    int backgroundCheck();
+signals:
+    void stateChanged();
+    void notificationRequested(QString title, QString body);
+private slots:
+    void finishJob(quint64 id, const QString &path, int status);
+private:
+    using ReplyHandler = std::function<void(const QDBusMessage&)>;
+    void call(const QString&, const QString&, const QString&, const QList<QVariant>&, ReplyHandler);
+    void loadInstalledVersion();
+    void loadJob();
+    void startJob(const QString&);
+    void pollJob();
+    void setError(const QString&);
+    QDBusConnection m_bus = QDBusConnection::systemBus();
+    QTimer m_poll;
+    QSettings m_settings;
+    QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;
+    QString m_lastCheck, m_releaseNotes, m_error;
+    int m_progress = 0;
+    bool m_busy = false, m_rebootRequired = false;
+};
