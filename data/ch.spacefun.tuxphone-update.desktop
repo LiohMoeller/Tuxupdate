@@ -1,6 +1,14 @@
 [Desktop Entry]
 Name=Tuxphone Update
+Name[de]=Tuxphone Update
+Name[fr]=Mise à jour Tuxphone
+Name[it]=Aggiornamenti Tuxphone
+Name[es]=Actualización de Tuxphone
+Name[nl]=Tuxphone-update
+Name[pt_BR]=Atualização do Tuxphone
+Name[ja]=Tuxphone アップデート
 Comment=Keep Tuxphone up to date
+Comment[de]=Halte Tuxphone auf dem neuesten Stand
 Exec=tuxphone-update
 Icon=ch.spacefun.tuxphone-update
 Terminal=false

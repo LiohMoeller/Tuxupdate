@@ -3,7 +3,17 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QTranslator>
+#include <QLocale>
+#include <QStandardPaths>
 #include <QStringList>
+static void loadTranslation(QCoreApplication &app, QTranslator &translator) {
+    QString language=QLocale::system().name().section('_',0,0);
+    if(language=="pt") language="pt_BR";
+    const QString file=QStandardPaths::locate(QStandardPaths::GenericDataLocation,
+        "tuxphone-update/translations/tuxphone-update_"+language+".qm");
+    if(!file.isEmpty()&&translator.load(file)) app.installTranslator(&translator);
+}
 int main(int argc, char *argv[]) {
     QStringList arguments;
     for (int i=1;i<argc;++i) arguments << QString::fromLocal8Bit(argv[i]);
@@ -12,6 +22,7 @@ int main(int argc, char *argv[]) {
         QCoreApplication::setApplicationName("Tuxphone Update");
         QCoreApplication::setOrganizationName("Spacefun");
         QCoreApplication::setOrganizationDomain("spacefun.ch");
+        QTranslator translator; loadTranslation(app,translator);
         UpdateBackend backend;
         return backend.backgroundCheck();
     }
@@ -19,6 +30,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication::setApplicationName("Tuxphone Update");
     QGuiApplication::setOrganizationName("Spacefun");
     QGuiApplication::setOrganizationDomain("spacefun.ch");
+    QTranslator translator; loadTranslation(app,translator);
     QQmlApplicationEngine engine;
     UpdateBackend backend;
     engine.rootContext()->setContextProperty("updateBackend", &backend);
