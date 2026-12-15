@@ -280,7 +280,7 @@ int UpdateBackend::backgroundCheck(){
     }
     if(!networkAllowsAutomaticDownload())return 0;
     if(m_settings.value("downloadedVersion").toString()==version)return 0;
-    auto list=QDBusMessage::createMethodCall(manager,managerIface,"ListJobs");
+    auto list=QDBusMessage::createMethodCall(service,manager,managerIface,"ListJobs");
     const auto jobs=m_bus.call(list,QDBus::Block,10000);
     if(jobs.type()==QDBusMessage::ErrorMessage)return 1;
     if(!jobs.arguments().isEmpty()){
@@ -293,7 +293,7 @@ int UpdateBackend::backgroundCheck(){
         }
         array.endArray();
     }
-    auto acquire=QDBusMessage::createMethodCall(path,iface,"Acquire");
+    auto acquire=QDBusMessage::createMethodCall(service,path,iface,"Acquire");
     acquire.setArguments({version,QVariant::fromValue(quint64(0))});
     const auto started=m_bus.call(acquire,QDBus::Block,30000);
     if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3)return 1;
