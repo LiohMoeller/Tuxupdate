@@ -43,9 +43,10 @@ Kirigami.ApplicationWindow {
     }
     Kirigami.Page {
         id: settingsPage; title: qsTr("Settings")
-        ColumnLayout { anchors.fill: parent
-            Label { text: qsTr("Automatic update checks are handled by a systemd user timer."); wrapMode: Text.Wrap; Layout.fillWidth: true }
-            Label { text: qsTr("Downloads and installation always require your confirmation."); wrapMode: Text.Wrap; Layout.fillWidth: true }
+        ColumnLayout { anchors.fill: parent; spacing: Kirigami.Units.largeSpacing
+            Switch { text: qsTr("Check for updates automatically"); checked: updateBackend.autoCheck; onToggled: updateBackend.setAutoCheck(checked) }
+            Switch { text: qsTr("Update notifications"); checked: updateBackend.notificationsEnabled; onToggled: updateBackend.setNotificationsEnabled(checked) }
+            Label { text: qsTr("Downloads and installation always require your confirmation. Automatic downloads are not enabled."); wrapMode: Text.Wrap; Layout.fillWidth: true; color: Kirigami.Theme.disabledTextColor }
         }
     }
     Kirigami.PromptDialog {
