@@ -1,6 +1,8 @@
 #include "updatebackend.h"
 #include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
+#include <QDBusArgument>
+#include <QDBusObjectPath>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -57,12 +59,22 @@ void UpdateBackend::refresh() {
 }
 void UpdateBackend::installUpdate(){if(m_busy||m_availableVersion.isEmpty())return;m_jobVersion=m_availableVersion;startJob("Acquire");}
 void UpdateBackend::startJob(const QString &method) {
-    // Check the system service's shared job table first. updatectl uses this
-    // same service, so an already-running CLI operation is visible here.
     call(manager,managerIface,"ListJobs",{},[this,method](const QDBusMessage &jobs){
         if(jobs.type()==QDBusMessage::ErrorMessage){m_busy=false;setError(jobs.errorMessage());return;}
-        // The service enforces target-level serialization as the final race guard.
-        // The job table is retained for reconnecting to jobs started by updatectl.
+        if(!jobs.arguments().isEmpty()){
+            QDBusArgument a=jobs.arguments().first().value<QDBusArgument>();a.beginArray();
+            while(!a.atEnd()){
+                quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+                a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
+                if(type=="acquire"||type=="install"||type=="update"){
+                    m_jobPath=object.path();m_progress=int(percent);m_busy=true;
+                    m_status=tr("A system update is already running.");
+                    m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",type);
+                    m_poll.start();emit stateChanged();return;
+                }
+            }
+            a.endArray();
+        }
         m_busy=true;m_progress=0;
         m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");
         emit stateChanged();
@@ -76,22 +88,27 @@ void UpdateBackend::startJob(const QString &method) {
 }
 void UpdateBackend::loadJob(){
     m_jobPath=m_settings.value("jobPath").toString();m_jobVersion=m_settings.value("jobVersion").toString();
-    if(m_jobPath.isEmpty()||m_jobVersion.isEmpty())return;
-    call(manager,managerIface,"ListJobs",{},[this](const QDBusMessage &reply){
+    const QString savedPath=m_jobPath;
+    call(manager,managerIface,"ListJobs",{},[this,savedPath](const QDBusMessage &reply){
         bool found=false;
         if(reply.type()!=QDBusMessage::ErrorMessage&&!reply.arguments().isEmpty()){
-            const auto arg=reply.arguments().first().value<QDBusArgument>();
-            if(arg.currentType()!=QDBusArgument::UnknownType){
-                QDBusArgument a=arg; a.beginArray();
-                while(!a.atEnd()){
-                    quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
-                    a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
-                    if(object.path()==m_jobPath){found=true;m_progress=int(percent);}
+            QDBusArgument a=reply.arguments().first().value<QDBusArgument>();a.beginArray();
+            while(!a.atEnd()){
+                quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+                a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
+                const bool ours=!savedPath.isEmpty()&&object.path()==savedPath;
+                const bool updateJob=type=="acquire"||type=="install"||type=="update";
+                if(ours|| (savedPath.isEmpty()&&updateJob)){
+                    found=true;m_jobPath=object.path();m_progress=int(percent);
+                    if(m_jobVersion.isEmpty())m_jobVersion=m_settings.value("jobVersion").toString();
+                    if(m_settings.value("jobPhase").toString().isEmpty())m_settings.setValue("jobPhase",type);
+                    break;
                 }
-                a.endArray();
             }
+            a.endArray();
         }
-        if(found){m_busy=true;m_status=tr("An update is still running.");m_poll.start();pollJob();return;}
+        if(found){m_busy=true;m_status=tr("An update is still running.");m_settings.setValue("jobPath",m_jobPath);m_poll.start();pollJob();emit stateChanged();return;}
+        if(savedPath.isEmpty())return;
         call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
             m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
@@ -123,11 +140,15 @@ void UpdateBackend::reboot(){
     msg.setArguments({true});m_bus.asyncCall(msg);
 }
 int UpdateBackend::backgroundCheck(){
+    const auto last=m_settings.value("lastCheck").toDateTime();
+    if(last.isValid()&&last.secsTo(QDateTime::currentDateTime())<20*60*60)return 0;
     QEventLoop loop;QString version;bool complete=false;
     auto msg=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
     auto*w=new QDBusPendingCallWatcher(m_bus.asyncCall(msg),this);
     connect(w,&QDBusPendingCallWatcher::finished,&loop,[&](){auto r=w->reply();if(r.type()!=QDBusMessage::ErrorMessage&&!r.arguments().isEmpty())version=r.arguments().first().toString();complete=true;loop.quit();});
-    QTimer::singleShot(45000,&loop,&QEventLoop::quit);loop.exec();w->deleteLater();if(!complete)return 1;if(version.isEmpty())return 0;
+    QTimer::singleShot(45000,&loop,&QEventLoop::quit);loop.exec();w->deleteLater();if(!complete)return 1;
+    m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
+    if(version.isEmpty())return 0;
     if(m_settings.value("notifiedVersion").toString()==version)return 0;
     auto notify=QDBusMessage::createMethodCall("org.freedesktop.Notifications","/org/freedesktop/Notifications","org.freedesktop.Notifications","Notify");
     notify.setArguments({"Tuxphone Update",uint(0),"system-software-update",tr("Tuxphone update available"),tr("Version %1 is ready to review. Open Tuxphone Update.").arg(version),QStringList{},QVariantMap{{"urgency",uint(1)},{"desktop-entry","ch.spacefun.tuxphone-update"}},int(0)});

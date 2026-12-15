@@ -3,10 +3,11 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QCommandLineParser>
+#include <QStringList>
 int main(int argc, char *argv[]) {
-    const bool background = QCoreApplication::arguments().contains("--background-check");
-    if (background) {
+    QStringList arguments;
+    for (int i=1;i<argc;++i) arguments << QString::fromLocal8Bit(argv[i]);
+    if (arguments.contains("--background-check")) {
         QCoreApplication app(argc, argv);
         QCoreApplication::setApplicationName("Tuxphone Update");
         QCoreApplication::setOrganizationName("Spacefun");

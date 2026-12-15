@@ -8,6 +8,6 @@ Rules-Requires-Root: no
 Homepage: https://github.com/LiohMoeller/Tuxphone-Update
 Package: tuxphone-update
 Architecture: arm64 amd64
-Depends: ${shlibs:Depends}, ${misc:Depends}, systemd, qml6-module-org-kde-kirigami, qml6-module-qtquick-controls
+Depends: ${shlibs:Depends}, ${misc:Depends}, systemd-container (>= 257), qml6-module-org-kde-kirigami, qml6-module-qtquick-controls, qml6-module-qtquick-layouts
 Description: native Plasma Mobile system update client
  Signed Tuxphone OTA updates through systemd-sysupdated.

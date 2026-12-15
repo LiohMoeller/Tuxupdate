@@ -2,7 +2,7 @@
 Description=Daily Tuxphone update check
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=1d
+OnCalendar=daily
 RandomizedDelaySec=30min
 Persistent=true
 Unit=tuxphone-update-check.service
