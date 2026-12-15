@@ -6,6 +6,7 @@ Build-Depends: debhelper-compat (= 13), cmake, g++, qt6-base-dev, qt6-declarativ
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/LiohMoeller/Tuxphone-Update
+
 Package: tuxphone-update
 Architecture: arm64 amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, systemd-container (>= 257), qml6-module-org-kde-kirigami, qml6-module-qtquick-controls, qml6-module-qtquick-layouts
