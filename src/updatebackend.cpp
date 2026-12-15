@@ -15,6 +15,7 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <QUrl>
+#include <QProcess>
 static const QString service="org.freedesktop.sysupdate1";
 static const QString path="/org/freedesktop/sysupdate1/target/host";
 static const QString iface="org.freedesktop.sysupdate1.Target";
@@ -91,7 +92,13 @@ void UpdateBackend::setAutoCheck(bool enabled){
     applyTimerState();emit stateChanged();
 }
 void UpdateBackend::setAutoDownload(bool enabled){
-    m_settings.setValue("autoDownload",autoCheck()&&enabled);emit stateChanged();
+    const bool active=autoCheck()&&enabled;
+    m_settings.setValue("autoDownload",active);
+    if(active){
+        m_settings.remove("lastCheck");
+        QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--background-check"});
+    }
+    emit stateChanged();
 }
 void UpdateBackend::setDownloadOnMobile(bool enabled){
     m_settings.setValue("downloadOnMobile",enabled);emit stateChanged();
@@ -249,12 +256,19 @@ void UpdateBackend::backgroundJobRemoved(quint64,const QString &jobPath,int stat
 int UpdateBackend::backgroundCheck(){
     if(!autoCheck())return 0;
     const auto last=QDateTime::fromString(m_settings.value("lastCheck").toString(),Qt::ISODate);
-    if(last.isValid()&&last.secsTo(QDateTime::currentDateTime())<20*60*60)return 0;
-    auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
-    const auto result=m_bus.call(check,QDBus::Block,45000);
-    if(result.type()==QDBusMessage::ErrorMessage||result.arguments().isEmpty())return 1;
-    const QString version=result.arguments().first().toString();
-    m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
+    QString version;
+    if(last.isValid()&&last.secsTo(QDateTime::currentDateTime())<20*60*60){
+        if(!autoDownload())return 0;
+        version=m_settings.value("lastAvailableVersion").toString();
+        if(version.isEmpty())return 0;
+    } else {
+        auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
+        const auto result=m_bus.call(check,QDBus::Block,45000);
+        if(result.type()==QDBusMessage::ErrorMessage||result.arguments().isEmpty())return 1;
+        version=result.arguments().first().toString();
+        m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
+        m_settings.setValue("lastAvailableVersion",version);
+    }
     if(version.isEmpty())return 0;
     if(!autoDownload()){
         if(m_settings.value("notifiedVersion").toString()!=version){
