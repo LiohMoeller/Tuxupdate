@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -s dist/tuxphone-update_*.deb
+          compgen -G 'dist/tuxphone-update_*.deb' >/dev/null
           (cd dist && sha256sum tuxphone-update_*.deb > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/*.deb dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
