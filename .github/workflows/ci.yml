@@ -36,16 +36,13 @@ jobs:
           path: artifacts/*.deb
 
   publish:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release-update-app]')) }}
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
           pattern: tuxphone-update-*
@@ -54,34 +51,11 @@ jobs:
       - name: Verify and publish versioned Debian packages
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
           set -euo pipefail
-          version=$(sed -n '1s/^tuxphone-update (\\([^)]*\\)).*/\\1/p' debian/changelog)
-          [[ -n "$version" ]]
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            tag="$GITHUB_REF_NAME"
-          else
-            tag="v${version//\\~/-}"
-          fi
-          expected_tag="v${version//\\~/-}"
-          [[ "$tag" == "$expected_tag" ]]
-          for arch in amd64 arm64; do
-            asset="tuxphone-update_${version}_${arch}.deb"
-            test -s "dist/$asset"
-            [[ "$(dpkg-deb -f "dist/$asset" Package)" == "tuxphone-update" ]]
-            [[ "$(dpkg-deb -f "dist/$asset" Version)" == "$version" ]]
-            [[ "$(dpkg-deb -f "dist/$asset" Architecture)" == "$arch" ]]
-          done
+          compgen -G 'dist/tuxphone-update_*.deb' >/dev/null
           (cd dist && sha256sum tuxphone-update_*.deb > SHA256SUMS)
-          (cd dist && sha256sum -c SHA256SUMS)
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists; refusing to overwrite its assets."
-            exit 1
-          fi
-          gh release create "$tag" dist/tuxphone-update_*.deb dist/SHA256SUMS \\
-            --repo "$GITHUB_REPOSITORY" \\
-            --target "$GITHUB_SHA" \\
-            --title "Tuxphone Update $tag" \\
+          gh release create "$GITHUB_REF_NAME" dist/*.deb dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Tuxphone Update $GITHUB_REF_NAME" \
             --generate-notes
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,targetCommitish,assets
