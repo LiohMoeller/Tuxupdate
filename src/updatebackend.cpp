@@ -16,6 +16,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QProcess>
+#include <QCoreApplication>
 static const QString service="org.freedesktop.sysupdate1";
 static const QString path="/org/freedesktop/sysupdate1/target/host";
 static const QString iface="org.freedesktop.sysupdate1.Target";
