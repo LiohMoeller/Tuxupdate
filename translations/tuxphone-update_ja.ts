@@ -19,7 +19,18 @@
   <message><source>The previous update job is no longer active.</source><translation>前回のアップデートジョブは実行されていません。</translation></message>
   <message><source>Tuxphone update available</source><translation>Tuxphone のアップデートがあります</translation></message>
   <message><source>Version %1 is ready to review. Open Tuxphone Update.</source><translation>バージョン %1 を確認できます。Tuxphone Update を開いてください。</translation></message>
- </context>
+   <message><source>Download updates automatically</source><translation>アップデートを自動的にダウンロード</translation></message>
+  <message><source>Download network</source><translation>ダウンロードに使用するネットワーク</translation></message>
+  <message><source>Wi-Fi only</source><translation>Wi-Fi のみ</translation></message>
+  <message><source>Wi-Fi and mobile data</source><translation>Wi-Fi とモバイルデータ</translation></message>
+  <message><source>The download runs in the background. Installation and restart always require your confirmation.</source><translation>ダウンロードはバックグラウンドで実行されます。インストールと再起動には必ず確認が必要です。</translation></message>
+  <message><source>Update downloaded and verified — ready to install</source><translation>アップデートをダウンロードして検証しました — インストールできます</translation></message>
+  <message><source>Install update</source><translation>アップデートをインストール</translation></message>
+  <message><source>Automatic download failed</source><translation>自動ダウンロードに失敗しました</translation></message>
+  <message><source>The update could not be downloaded. You can try again in Tuxphone Update.</source><translation>アップデートをダウンロードできませんでした。Tuxphone Update から再試行できます。</translation></message>
+  <message><source>Update ready to install</source><translation>アップデートをインストールできます</translation></message>
+  <message><source>Version %1 has been downloaded and verified. Open Tuxphone Update to install it.</source><translation>バージョン %1 をダウンロードして検証しました。Tuxphone Update を開いてインストールしてください。</translation></message>
+</context>
  <context><name>Main</name>
   <message><source>Tuxphone Update</source><translation>Tuxphone Update</translation></message>
   <message><source>Updates</source><translation>アップデート</translation></message>

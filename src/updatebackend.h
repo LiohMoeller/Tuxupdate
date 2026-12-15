@@ -15,6 +15,9 @@ class UpdateBackend final : public QObject {
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY stateChanged)
     Q_PROPERTY(bool rebootRequired READ rebootRequired NOTIFY stateChanged)
     Q_PROPERTY(bool autoCheck READ autoCheck NOTIFY stateChanged)
+    Q_PROPERTY(bool autoDownload READ autoDownload NOTIFY stateChanged)
+    Q_PROPERTY(bool downloadOnMobile READ downloadOnMobile NOTIFY stateChanged)
+    Q_PROPERTY(bool downloadReady READ downloadReady NOTIFY stateChanged)
     Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled NOTIFY stateChanged)
     Q_PROPERTY(QString lastCheck READ lastCheck NOTIFY stateChanged)
     Q_PROPERTY(QString releaseNotes READ releaseNotes NOTIFY stateChanged)
@@ -30,6 +33,9 @@ public:
     bool rebootRequired() const { return m_rebootRequired; }
     bool autoCheck() const { return m_settings.value("autoCheck",true).toBool(); }
     bool notificationsEnabled() const { return m_settings.value("notificationsEnabled",true).toBool(); }
+    bool autoDownload() const { return autoCheck() && m_settings.value("autoDownload",false).toBool(); }
+    bool downloadOnMobile() const { return m_settings.value("downloadOnMobile",false).toBool(); }
+    bool downloadReady() const { return !m_settings.value("downloadedVersion").toString().isEmpty() && m_settings.value("downloadedVersion").toString()==m_availableVersion; }
     QString lastCheck() const { return m_lastCheck; }
     QString releaseNotes() const { return m_releaseNotes; }
     QString errorString() const { return m_error; }
@@ -37,12 +43,15 @@ public:
     Q_INVOKABLE void installUpdate();
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void setAutoCheck(bool enabled);
+    Q_INVOKABLE void setAutoDownload(bool enabled);
+    Q_INVOKABLE void setDownloadOnMobile(bool enabled);
     Q_INVOKABLE void setNotificationsEnabled(bool enabled);
     int backgroundCheck();
 signals:
     void stateChanged();
 private slots:
     void finishJob(quint64 id, const QString &path, int status);
+    void backgroundJobRemoved(quint64 id, const QString &path, int status);
 private:
     using ReplyHandler = std::function<void(const QDBusMessage&)>;
     void call(const QString&, const QString&, const QString&, const QList<QVariant>&, ReplyHandler);
@@ -55,6 +64,10 @@ private:
     void sendNotification(const QString&, const QString&);
     bool batterySafe(QString *reason) const;
     void applyTimerState();
+    bool networkAllowsAutomaticDownload() const;
+    QEventLoop *m_backgroundLoop = nullptr;
+    QString m_backgroundJobPath;
+    int m_backgroundJobStatus = -1;
     QDBusConnection m_bus = QDBusConnection::systemBus();
     QTimer m_poll;
     QSettings m_settings;

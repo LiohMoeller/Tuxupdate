@@ -19,7 +19,18 @@
   <message><source>The previous update job is no longer active.</source><translation>De vorige updateopdracht is niet meer actief.</translation></message>
   <message><source>Tuxphone update available</source><translation>Tuxphone-update beschikbaar</translation></message>
   <message><source>Version %1 is ready to review. Open Tuxphone Update.</source><translation>Versie %1 kan worden bekeken. Open Tuxphone Update.</translation></message>
- </context>
+   <message><source>Download updates automatically</source><translation>Updates automatisch downloaden</translation></message>
+  <message><source>Download network</source><translation>Downloadnetwerk</translation></message>
+  <message><source>Wi-Fi only</source><translation>Alleen wifi</translation></message>
+  <message><source>Wi-Fi and mobile data</source><translation>Wifi en mobiele data</translation></message>
+  <message><source>The download runs in the background. Installation and restart always require your confirmation.</source><translation>De download wordt op de achtergrond uitgevoerd. Installatie en herstart vereisen altijd je toestemming.</translation></message>
+  <message><source>Update downloaded and verified — ready to install</source><translation>Update gedownload en geverifieerd — klaar om te installeren</translation></message>
+  <message><source>Install update</source><translation>Update installeren</translation></message>
+  <message><source>Automatic download failed</source><translation>Automatische download mislukt</translation></message>
+  <message><source>The update could not be downloaded. You can try again in Tuxphone Update.</source><translation>De update kon niet worden gedownload. Je kunt het opnieuw proberen in Tuxphone Update.</translation></message>
+  <message><source>Update ready to install</source><translation>Update klaar om te installeren</translation></message>
+  <message><source>Version %1 has been downloaded and verified. Open Tuxphone Update to install it.</source><translation>Versie %1 is gedownload en geverifieerd. Open Tuxphone Update om deze te installeren.</translation></message>
+</context>
  <context><name>Main</name>
   <message><source>Tuxphone Update</source><translation>Tuxphone Update</translation></message>
   <message><source>Updates</source><translation>Updates</translation></message>

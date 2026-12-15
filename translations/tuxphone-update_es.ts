@@ -19,7 +19,18 @@
   <message><source>The previous update job is no longer active.</source><translation>La tarea de actualización anterior ya no está activa.</translation></message>
   <message><source>Tuxphone update available</source><translation>Actualización de Tuxphone disponible</translation></message>
   <message><source>Version %1 is ready to review. Open Tuxphone Update.</source><translation>La versión %1 está lista para revisarse. Abre Tuxphone Update.</translation></message>
- </context>
+   <message><source>Download updates automatically</source><translation>Descargar actualizaciones automáticamente</translation></message>
+  <message><source>Download network</source><translation>Red de descarga</translation></message>
+  <message><source>Wi-Fi only</source><translation>Solo Wi-Fi</translation></message>
+  <message><source>Wi-Fi and mobile data</source><translation>Wi-Fi y datos móviles</translation></message>
+  <message><source>The download runs in the background. Installation and restart always require your confirmation.</source><translation>La descarga se realiza en segundo plano. La instalación y el reinicio siempre requieren tu confirmación.</translation></message>
+  <message><source>Update downloaded and verified — ready to install</source><translation>Actualización descargada y verificada: lista para instalar</translation></message>
+  <message><source>Install update</source><translation>Instalar actualización</translation></message>
+  <message><source>Automatic download failed</source><translation>Error en la descarga automática</translation></message>
+  <message><source>The update could not be downloaded. You can try again in Tuxphone Update.</source><translation>No se pudo descargar la actualización. Puedes volver a intentarlo en Tuxphone Update.</translation></message>
+  <message><source>Update ready to install</source><translation>Actualización lista para instalar</translation></message>
+  <message><source>Version %1 has been downloaded and verified. Open Tuxphone Update to install it.</source><translation>La versión %1 se ha descargado y verificado. Abre Tuxphone Update para instalarla.</translation></message>
+</context>
  <context><name>Main</name>
   <message><source>Tuxphone Update</source><translation>Tuxphone Update</translation></message>
   <message><source>Updates</source><translation>Actualizaciones</translation></message>

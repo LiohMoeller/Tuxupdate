@@ -19,7 +19,18 @@
   <message><source>The previous update job is no longer active.</source><translation>The previous update job is no longer active.</translation></message>
   <message><source>Tuxphone update available</source><translation>Tuxphone update available</translation></message>
   <message><source>Version %1 is ready to review. Open Tuxphone Update.</source><translation>Version %1 is ready to review. Open Tuxphone Update.</translation></message>
- </context>
+   <message><source>Download updates automatically</source><translation>Download updates automatically</translation></message>
+  <message><source>Download network</source><translation>Download network</translation></message>
+  <message><source>Wi-Fi only</source><translation>Wi-Fi only</translation></message>
+  <message><source>Wi-Fi and mobile data</source><translation>Wi-Fi and mobile data</translation></message>
+  <message><source>The download runs in the background. Installation and restart always require your confirmation.</source><translation>The download runs in the background. Installation and restart always require your confirmation.</translation></message>
+  <message><source>Update downloaded and verified — ready to install</source><translation>Update downloaded and verified — ready to install</translation></message>
+  <message><source>Install update</source><translation>Install update</translation></message>
+  <message><source>Automatic download failed</source><translation>Automatic download failed</translation></message>
+  <message><source>The update could not be downloaded. You can try again in Tuxphone Update.</source><translation>The update could not be downloaded. You can try again in Tuxphone Update.</translation></message>
+  <message><source>Update ready to install</source><translation>Update ready to install</translation></message>
+  <message><source>Version %1 has been downloaded and verified. Open Tuxphone Update to install it.</source><translation>Version %1 has been downloaded and verified. Open Tuxphone Update to install it.</translation></message>
+</context>
  <context><name>Main</name>
   <message><source>Tuxphone Update</source><translation>Tuxphone Update</translation></message>
   <message><source>Updates</source><translation>Updates</translation></message>

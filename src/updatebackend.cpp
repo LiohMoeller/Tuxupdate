@@ -3,6 +3,8 @@
 #include <QDBusVariant>
 #include <QDBusArgument>
 #include <QDBusObjectPath>
+#include <QDBusInterface>
+#include <QDBusReply>
 #include <QFile>
 #include <QDir>
 #include <QJsonDocument>
@@ -84,7 +86,40 @@ void UpdateBackend::applyTimerState(){
     QDBusConnection::sessionBus().asyncCall(msg);
 }
 void UpdateBackend::setAutoCheck(bool enabled){
-    m_settings.setValue("autoCheck",enabled);applyTimerState();emit stateChanged();
+    m_settings.setValue("autoCheck",enabled);
+    if(!enabled)m_settings.setValue("autoDownload",false);
+    applyTimerState();emit stateChanged();
+}
+void UpdateBackend::setAutoDownload(bool enabled){
+    m_settings.setValue("autoDownload",autoCheck()&&enabled);emit stateChanged();
+}
+void UpdateBackend::setDownloadOnMobile(bool enabled){
+    m_settings.setValue("downloadOnMobile",enabled);emit stateChanged();
+}
+bool UpdateBackend::networkAllowsAutomaticDownload() const {
+    const auto bus=QDBusConnection::systemBus();
+    auto property=[&](const QString &object,const QString &interface,const QString &name)->QVariant {
+        auto msg=QDBusMessage::createMethodCall("org.freedesktop.NetworkManager",object,
+            "org.freedesktop.DBus.Properties","Get");
+        msg.setArguments({interface,name});
+        const auto reply=bus.call(msg,QDBus::Block,5000);
+        if(reply.type()==QDBusMessage::ErrorMessage||reply.arguments().isEmpty())return {};
+        const auto wrapped=reply.arguments().first();
+        return wrapped.canConvert<QDBusVariant>()?wrapped.value<QDBusVariant>().variant():QVariant{};
+    };
+    const auto active=property("/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager","ActiveConnections");
+    if(!active.isValid())return false;
+    const auto paths=qdbus_cast<QList<QDBusObjectPath>>(active.value<QDBusArgument>());
+    for(const auto &connection:paths){
+        const auto object=connection.path();
+        const auto defaultRoute=property(object,"org.freedesktop.NetworkManager.Connection.Active","DefaultRoute");
+        if(!defaultRoute.toBool())continue;
+        const auto type=property(object,"org.freedesktop.NetworkManager.Connection.Active","Type").toString();
+        if(type=="802-11-wireless")return true;
+        if(downloadOnMobile()&&(type=="gsm"||type=="cdma"))return true;
+    }
+    return false;
 }
 void UpdateBackend::setNotificationsEnabled(bool enabled){
     m_settings.setValue("notificationsEnabled",enabled);emit stateChanged();
@@ -204,18 +239,65 @@ void UpdateBackend::reboot(){
     if(!m_rebootRequired)return;auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
     msg.setArguments({true});m_bus.asyncCall(msg);
 }
+void UpdateBackend::backgroundJobRemoved(quint64,const QString &jobPath,int status){
+    if(!m_backgroundLoop||jobPath!=m_backgroundJobPath)return;
+    m_backgroundJobStatus=status;
+    m_backgroundLoop->quit();
+}
 int UpdateBackend::backgroundCheck(){
     if(!autoCheck())return 0;
     const auto last=QDateTime::fromString(m_settings.value("lastCheck").toString(),Qt::ISODate);
     if(last.isValid()&&last.secsTo(QDateTime::currentDateTime())<20*60*60)return 0;
-    QEventLoop loop;QString version;bool complete=false,successful=false;
-    auto msg=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
-    auto*w=new QDBusPendingCallWatcher(m_bus.asyncCall(msg),this);
-    connect(w,&QDBusPendingCallWatcher::finished,&loop,[&](){auto r=w->reply();successful=r.type()!=QDBusMessage::ErrorMessage&&!r.arguments().isEmpty();if(successful)version=r.arguments().first().toString();complete=true;loop.quit();});
-    QTimer::singleShot(45000,&loop,&QEventLoop::quit);loop.exec();w->deleteLater();if(!complete||!successful)return 1;
+    auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
+    const auto result=m_bus.call(check,QDBus::Block,45000);
+    if(result.type()==QDBusMessage::ErrorMessage||result.arguments().isEmpty())return 1;
+    const QString version=result.arguments().first().toString();
     m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
-    if(version.isEmpty()||!notificationsEnabled())return 0;
-    if(m_settings.value("notifiedVersion").toString()==version)return 0;
-    sendNotification(tr("Tuxphone update available"),tr("Version %1 is ready to review. Open Tuxphone Update.").arg(version));
-    m_settings.setValue("notifiedVersion",version);return 0;
+    if(version.isEmpty())return 0;
+    if(!autoDownload()){
+        if(m_settings.value("notifiedVersion").toString()!=version){
+            sendNotification(tr("Tuxphone update available"),tr("Version %1 is ready to review. Open Tuxphone Update.").arg(version));
+            m_settings.setValue("notifiedVersion",version);
+        }
+        return 0;
+    }
+    if(!networkAllowsAutomaticDownload())return 0;
+    if(m_settings.value("downloadedVersion").toString()==version)return 0;
+    auto list=QDBusMessage::createMethodCall(manager,managerIface,"ListJobs");
+    const auto jobs=m_bus.call(list,QDBus::Block,10000);
+    if(jobs.type()==QDBusMessage::ErrorMessage)return 1;
+    if(!jobs.arguments().isEmpty()){
+        QDBusArgument array=jobs.arguments().first().value<QDBusArgument>();
+        array.beginArray();
+        while(!array.atEnd()){
+            quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+            array.beginStructure();array>>id>>type>>percent>>object;array.endStructure();
+            if(type=="acquire"||type=="install"||type=="update")return 0;
+        }
+        array.endArray();
+    }
+    auto acquire=QDBusMessage::createMethodCall(path,iface,"Acquire");
+    acquire.setArguments({version,QVariant::fromValue(quint64(0))});
+    const auto started=m_bus.call(acquire,QDBus::Block,30000);
+    if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3)return 1;
+    m_backgroundJobPath=started.arguments().at(2).value<QDBusObjectPath>().path();
+    m_settings.setValue("jobPath",m_backgroundJobPath);
+    m_settings.setValue("jobVersion",version);
+    m_settings.setValue("jobPhase","AutoAcquire");
+    m_backgroundJobStatus=-1;
+    QEventLoop loop;m_backgroundLoop=&loop;
+    m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QString,int)));
+    QTimer::singleShot(4*60*60*1000,&loop,&QEventLoop::quit);
+    loop.exec();
+    m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QString,int)));
+    m_backgroundLoop=nullptr;
+    if(m_backgroundJobStatus!=0){
+        m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        if(m_backgroundJobStatus>=0)sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxphone Update."));
+        return 1;
+    }
+    m_settings.setValue("downloadedVersion",version);
+    m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+    sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxphone Update to install it.").arg(version));
+    return 0;
 }
