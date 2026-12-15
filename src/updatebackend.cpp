@@ -146,7 +146,9 @@ void UpdateBackend::refresh() {
 void UpdateBackend::installUpdate(){
     if(m_busy||m_availableVersion.isEmpty())return;
     QString reason;if(!batterySafe(&reason)){setError(reason);return;}
-    m_jobVersion=m_availableVersion;startJob("Acquire");
+    m_jobVersion=m_availableVersion;
+    if(downloadReady()){startJob("Install");return;}
+    startJob("Acquire");
 }
 void UpdateBackend::startJob(const QString &method) {
     call(manager,managerIface,"ListJobs",{},[this,method](const QDBusMessage &jobs){
@@ -228,7 +230,7 @@ void UpdateBackend::finishJob(quint64,const QString &jobPath,int status){
     if(status!=0){m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");setError(tr("Update failed (status %1).").arg(status));return;}
     const auto phase=m_settings.value("jobPhase").toString();m_jobPath.clear();m_settings.remove("jobPath");
     if(phase=="Acquire"){m_settings.setValue("jobPhase","Install");startJob("Install");return;}
-    m_busy=false;m_settings.remove("jobVersion");m_settings.remove("jobPhase");m_progress=100;m_rebootRequired=true;
+    m_busy=false;m_settings.remove("jobVersion");m_settings.remove("jobPhase");m_settings.remove("downloadedVersion");m_progress=100;m_rebootRequired=true;
     m_status=tr("Update installed. Restart Tuxphone to finish.");
     const QString version=m_settings.value("notifiedRebootVersion").toString();
     if(version!=m_jobVersion){sendNotification(tr("Update installed"),m_status);m_settings.setValue("notifiedRebootVersion",m_jobVersion);}
