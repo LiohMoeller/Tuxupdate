@@ -41,7 +41,6 @@ public:
     int backgroundCheck();
 signals:
     void stateChanged();
-    void notificationRequested(QString title, QString body);
 private slots:
     void finishJob(quint64 id, const QString &path, int status);
 private:
@@ -53,6 +52,7 @@ private:
     void startJob(const QString&);
     void pollJob();
     void setError(const QString&);
+    void sendNotification(const QString&, const QString&);
     bool batterySafe(QString *reason) const;
     void applyTimerState();
     QDBusConnection m_bus = QDBusConnection::systemBus();
