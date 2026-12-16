@@ -1,3 +1,4 @@
+#include "networkpolicy.h"
 #include "updatebackend.h"
 #include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
@@ -121,15 +122,26 @@ bool UpdateBackend::networkAllowsAutomaticDownload() const {
         "org.freedesktop.NetworkManager","ActiveConnections");
     if(!active.isValid())return false;
     const auto paths=qdbus_cast<QList<QDBusObjectPath>>(active.value<QDBusArgument>());
+    NetworkPolicy policy{downloadOnMobile(), property("/org/freedesktop/NetworkManager",
+        "org.freedesktop.NetworkManager","Metered").toUInt()};
+    const QString activeInterface="org.freedesktop.NetworkManager.Connection.Active";
     for(const auto &connection:paths){
         const auto object=connection.path();
-        const auto defaultRoute=property(object,"org.freedesktop.NetworkManager.Connection.Active","Default");
-        if(!defaultRoute.toBool())continue;
-        const auto type=property(object,"org.freedesktop.NetworkManager.Connection.Active","Type").toString();
-        if(type=="802-11-wireless")return true;
-        if(downloadOnMobile()&&(type=="gsm"||type=="cdma"))return true;
+        const auto v4=property(object,activeInterface,"Default");
+        const auto v6=property(object,activeInterface,"Default6");
+        if(!v4.isValid() || !v6.isValid())return false;
+        if(!v4.toBool() && !v6.toBool())continue;
+        const auto type=property(object,activeInterface,"Type").toString();
+        const auto devices=property(object,activeInterface,"Devices");
+        if(!devices.isValid())return false;
+        const auto links=qdbus_cast<QList<QDBusObjectPath>>(devices.value<QDBusArgument>());
+        if(links.isEmpty())return false;
+        for(const auto &link:links){
+            const auto cost=property(link.path(),"org.freedesktop.NetworkManager.Device","Metered");
+            policy.consider(type.toStdString(),v4.toBool(),v6.toBool(),cost.toUInt());
+        }
     }
-    return false;
+    return policy.allowed();
 }
 void UpdateBackend::setNotificationsEnabled(bool enabled){
     m_settings.setValue("notificationsEnabled",enabled);emit stateChanged();

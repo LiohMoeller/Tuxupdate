@@ -51,8 +51,8 @@ Kirigami.ApplicationWindow {
             Switch { text: qsTr("Download updates automatically"); checked: updateBackend.autoDownload; enabled: updateBackend.autoCheck; onToggled: updateBackend.setAutoDownload(checked) }
             Label { text: qsTr("Download network"); visible: updateBackend.autoCheck && updateBackend.autoDownload; color: Kirigami.Theme.textColor; font.weight: Font.DemiBold }
             ColumnLayout { visible: updateBackend.autoCheck && updateBackend.autoDownload; spacing: Kirigami.Units.smallSpacing
-                RadioButton { text: qsTr("Wi-Fi only"); checked: !updateBackend.downloadOnMobile; onToggled: if (checked) updateBackend.setDownloadOnMobile(false) }
-                RadioButton { text: qsTr("Wi-Fi and mobile data"); checked: updateBackend.downloadOnMobile; onToggled: if (checked) updateBackend.setDownloadOnMobile(true) }
+                RadioButton { text: qsTr("Unmetered Wi-Fi and Ethernet"); checked: !updateBackend.downloadOnMobile; onToggled: if (checked) updateBackend.setDownloadOnMobile(false) }
+                RadioButton { text: qsTr("Also allow mobile data"); checked: updateBackend.downloadOnMobile; onToggled: if (checked) updateBackend.setDownloadOnMobile(true) }
             }
             Label { text: qsTr("The download runs in the background. Installation and restart always require your confirmation."); wrapMode: Text.Wrap; Layout.fillWidth: true; color: Kirigami.Theme.disabledTextColor }
             Kirigami.Separator { Layout.fillWidth: true }
