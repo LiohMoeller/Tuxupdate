@@ -178,11 +178,30 @@ void UpdateBackend::startJob(const QString &method) {
         m_busy=true;m_progress=0;
         m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");
         emit stateChanged();
-        call(path,iface,method,{m_jobVersion,QVariant::fromValue(quint64(0))},[this,method](const QDBusMessage&r){
-            if(r.type()==QDBusMessage::ErrorMessage||r.arguments().size()<3){m_busy=false;setError(r.errorMessage().isEmpty()?tr("Could not start update."):r.errorMessage());return;}
-            m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).toString();
-            m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",method);
-            m_poll.start();pollJob();
+        const auto submit=[this,method](){
+            call(path,iface,method,{m_jobVersion,QVariant::fromValue(quint64(0))},[this,method](const QDBusMessage&r){
+                if(r.type()==QDBusMessage::ErrorMessage||r.arguments().size()<3){m_busy=false;setError(r.errorMessage().isEmpty()?tr("Could not start update."):r.errorMessage());return;}
+                m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).toString();
+                m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",method);
+                m_poll.start();pollJob();
+            });
+        };
+        if(method!="Install"){submit();return;}
+        // Cover cached downloads, completed acquisitions and resumed jobs.
+        const QString expected=m_jobVersion;
+        call(path,iface,"CheckNew",{},[this,expected,submit](const QDBusMessage &reply){
+            if(reply.type()==QDBusMessage::ErrorMessage || reply.arguments().isEmpty() ||
+               expected.isEmpty() || m_jobVersion!=expected || reply.arguments().first().toString()!=expected){
+                m_busy=false;
+                m_availableVersion.clear();
+                m_releaseNotes.clear();
+                m_settings.remove("jobPhase");
+                m_settings.remove("jobVersion");
+                m_settings.remove("jobPath");
+                setError(reply.errorMessage().isEmpty()?tr("Could not start update."):reply.errorMessage());
+                return;
+            }
+            submit();
         });
     });
 }
