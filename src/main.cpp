@@ -17,6 +17,10 @@ static void loadTranslation(QCoreApplication &app, QTranslator &translator) {
 int main(int argc, char *argv[]) {
     QStringList arguments;
     for (int i=1;i<argc;++i) arguments << QString::fromLocal8Bit(argv[i]);
+    if (arguments.size()==2 && arguments.first()=="--guard") {
+        QCoreApplication app(argc,argv);
+        return SleepGuard::run(arguments.last());
+    }
     if (arguments.contains("--background-check")) {
         QCoreApplication app(argc, argv);
         QCoreApplication::setApplicationName("Tuxphone Update");

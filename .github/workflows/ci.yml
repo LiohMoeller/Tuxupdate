@@ -20,11 +20,13 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake g++ qt6-base-dev qt6-declarative-dev qt6-l10n-tools qml6-module-org-kde-kirigami qml6-module-qtquick-controls qml6-module-qtquick-layouts debhelper devscripts lintian python3
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake g++ qt6-base-dev qt6-declarative-dev qt6-l10n-tools qml6-module-org-kde-kirigami qml6-module-qtquick-controls qml6-module-qtquick-layouts debhelper devscripts lintian python3 python3-dbus python3-gi dbus-daemon
       - name: Configure and build
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 2
       - name: Run tests
         run: python3 -m unittest discover -s tests -v
+      - name: Exercise logind descriptor lifetime
+        run: dbus-run-session -- python3 tests/guard_bus.py
       - name: Build Debian package
         run: dpkg-buildpackage -us -uc -b
       - name: Check Debian packages
@@ -95,3 +97,16 @@ jobs:
           gh release create "$tag" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Tuxphone Update $version" --generate-notes
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,targetCommitish,isDraft,assets
+
+          mkdir verified
+          gh release download "$tag" --dir verified
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          cmp assets/SHA256SUMS verified/SHA256SUMS
+          for arch in amd64 arm64; do
+            deb="tuxphone-update_${version}_${arch}.deb"
+            published="${deb//\~/.}"
+            if test -f "verified/$published"; then mv "verified/$published" "verified/$deb"; fi
+            cmp "assets/$deb" "verified/$deb"
+            dpkg-deb -f "verified/$deb" Package Version Architecture
+          done
+          (cd verified && sha256sum -c SHA256SUMS && cat SHA256SUMS)

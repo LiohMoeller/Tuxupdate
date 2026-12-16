@@ -1,3 +1,5 @@
+#include "sleepguard.h"
+#include <QDBusObjectPath>
 #pragma once
 #include <QObject>
 #include <QDBusConnection>
@@ -51,8 +53,8 @@ public:
 signals:
     void stateChanged();
 private slots:
-    void finishJob(quint64 id, const QString &path, int status);
-    void backgroundJobRemoved(quint64 id, const QString &path, int status);
+    void finishJob(quint64 id, const QDBusObjectPath &path, int status);
+    void backgroundJobRemoved(quint64 id, const QDBusObjectPath &path, int status);
 private:
     using ReplyHandler = std::function<void(const QDBusMessage&)>;
     void call(const QString&, const QString&, const QString&, const QList<QVariant>&, ReplyHandler);
@@ -70,6 +72,10 @@ private:
     QString m_backgroundJobPath;
     int m_backgroundJobStatus = -1;
     QDBusConnection m_bus = QDBusConnection::systemBus();
+    SleepGuard m_guard;
+    QString m_phase;
+    bool protect();
+    bool m_pollPending = false;
     QTimer m_poll;
     QSettings m_settings;
     QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;

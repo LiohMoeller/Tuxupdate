@@ -28,8 +28,10 @@ UpdateBackend::UpdateBackend(QObject *p):QObject(p) {
     if(last.isValid())m_lastCheck=QLocale().toString(last,QLocale::ShortFormat);
     m_poll.setInterval(1000);
     connect(&m_poll,&QTimer::timeout,this,&UpdateBackend::pollJob);
-    m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(finishJob(quint64,QString,int)));
-    applyTimerState(); checkPendingReboot(); loadJob();
+    m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(finishJob(quint64,QDBusObjectPath,int)));
+    if (!QCoreApplication::arguments().contains("--background-check")) {
+        applyTimerState(); checkPendingReboot(); loadJob();
+    }
 }
 void UpdateBackend::call(const QString &object,const QString &interface,const QString &method,
                          const QList<QVariant> &args,ReplyHandler done) {
@@ -121,7 +123,7 @@ bool UpdateBackend::networkAllowsAutomaticDownload() const {
     const auto paths=qdbus_cast<QList<QDBusObjectPath>>(active.value<QDBusArgument>());
     for(const auto &connection:paths){
         const auto object=connection.path();
-        const auto defaultRoute=property(object,"org.freedesktop.NetworkManager.Connection.Active","DefaultRoute");
+        const auto defaultRoute=property(object,"org.freedesktop.NetworkManager.Connection.Active","Default");
         if(!defaultRoute.toBool())continue;
         const auto type=property(object,"org.freedesktop.NetworkManager.Connection.Active","Type").toString();
         if(type=="802-11-wireless")return true;
@@ -158,32 +160,42 @@ void UpdateBackend::installUpdate(){
     if(downloadReady()){startJob("Install");return;}
     startJob("Acquire");
 }
+bool UpdateBackend::protect() {
+    if (m_guard.begin()) return true;
+    m_busy=false;
+    setError(tr("Could not prevent sleep during the update."));
+    qWarning() << m_error;
+    return false;
+}
 void UpdateBackend::startJob(const QString &method) {
+    m_busy=true;
     call(manager,managerIface,"ListJobs",{},[this,method](const QDBusMessage &jobs){
         if(jobs.type()==QDBusMessage::ErrorMessage){m_busy=false;setError(jobs.errorMessage());return;}
         if(!jobs.arguments().isEmpty()){
-            QDBusArgument a=jobs.arguments().first().value<QDBusArgument>();a.beginArray();
+            const QDBusArgument a=jobs.arguments().first().value<QDBusArgument>();a.beginArray();
             while(!a.atEnd()){
                 quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
                 a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
                 if(type=="acquire"||type=="install"||type=="update"){
+                    if (!protect()) return;
+                    m_phase="external-"+type;
                     m_jobPath=object.path();m_progress=int(percent);m_busy=true;
                     m_status=tr("A system update is already running.");
-                    m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase","external-"+type);
                     m_poll.start();emit stateChanged();return;
                 }
             }
             a.endArray();
         }
+        if (!protect()) return;
         m_busy=true;m_progress=0;
         m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");
         emit stateChanged();
         const auto submit=[this,method](){
             call(path,iface,method,{m_jobVersion,QVariant::fromValue(quint64(0))},[this,method](const QDBusMessage&r){
                 if(r.type()==QDBusMessage::ErrorMessage||r.arguments().size()<3){m_busy=false;setError(r.errorMessage().isEmpty()?tr("Could not start update."):r.errorMessage());return;}
-                m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).toString();
+                m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).value<QDBusObjectPath>().path();m_phase=method;
                 m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",method);
-                m_poll.start();pollJob();
+                m_settings.sync();m_poll.start();pollJob();
             });
         };
         if(method!="Install"){submit();return;}
@@ -207,32 +219,34 @@ void UpdateBackend::startJob(const QString &method) {
 }
 void UpdateBackend::loadJob(){
     m_jobPath=m_settings.value("jobPath").toString();m_jobVersion=m_settings.value("jobVersion").toString();
+    m_busy=true;
     const QString savedPath=m_jobPath;
     call(manager,managerIface,"ListJobs",{},[this,savedPath](const QDBusMessage &reply){
+        if(reply.type()==QDBusMessage::ErrorMessage){m_busy=false;setError(reply.errorMessage());return;}
         bool found=false;
         if(reply.type()!=QDBusMessage::ErrorMessage&&!reply.arguments().isEmpty()){
-            QDBusArgument a=reply.arguments().first().value<QDBusArgument>();a.beginArray();
+            const QDBusArgument a=reply.arguments().first().value<QDBusArgument>();a.beginArray();
             while(!a.atEnd()){
                 quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
                 a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
                 const bool ours=!savedPath.isEmpty()&&object.path()==savedPath;
                 const bool updateJob=type=="acquire"||type=="install"||type=="update";
-                if(ours|| (savedPath.isEmpty()&&updateJob)){
+                if(updateJob){
                     found=true;m_jobPath=object.path();m_progress=int(percent);
-                    if(savedPath.isEmpty())m_settings.setValue("jobPhase","external-"+type);
-                    if(m_settings.value("jobPhase").toString().isEmpty())m_settings.setValue("jobPhase",type);
+                    m_phase=ours?m_settings.value("jobPhase").toString():"external-"+type;
+                    if(m_phase!="AutoAcquire")m_phase="external-"+type;
                     break;
                 }
             }
             a.endArray();
         }
-        if(found){m_busy=true;m_status=tr("An update is still running.");m_settings.setValue("jobPath",m_jobPath);m_poll.start();pollJob();emit stateChanged();return;}
-        if(savedPath.isEmpty())return;
-        const QString phase=m_settings.value("jobPhase").toString();
-        if(phase=="Acquire"){
-            m_jobPath.clear();m_settings.remove("jobPath");m_settings.setValue("jobPhase","Install");
-            startJob("Install");return;
+        if(found){
+            if(!protect())return;
+            m_busy=true;m_status=tr("An update is still running.");
+            m_poll.start();pollJob();emit stateChanged();return;
         }
+        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();return;}
+        // A missing job is not proof of a verified download.
         call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
             m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
@@ -245,17 +259,43 @@ void UpdateBackend::loadJob(){
     });
 }
 void UpdateBackend::pollJob(){
-    if(m_jobPath.isEmpty()){m_poll.stop();return;}
-    auto msg=QDBusMessage::createMethodCall(service,m_jobPath,"org.freedesktop.DBus.Properties","Get");
-    msg.setArguments({"org.freedesktop.sysupdate1.Job","Progress"});
-    auto*w=new QDBusPendingCallWatcher(m_bus.asyncCall(msg),this);
-    connect(w,&QDBusPendingCallWatcher::finished,this,[this,w](){auto r=w->reply();w->deleteLater();if(r.type()==QDBusMessage::ErrorMessage||r.arguments().isEmpty())return;
-        auto v=r.arguments().first();if(v.canConvert<QDBusVariant>())m_progress=v.value<QDBusVariant>().variant().toUInt();emit stateChanged();});
+    if(m_jobPath.isEmpty()||m_pollPending)return;
+    m_pollPending=true;
+    const auto current=m_jobPath;
+    call(manager,managerIface,"ListJobs",{},[this,current](const QDBusMessage &r){
+        m_pollPending=false;
+        if(current!=m_jobPath||r.signature()!="a(tsuo)")return;
+        const auto a=r.arguments().first().value<QDBusArgument>();
+        a.beginArray();
+        bool found=false;
+        while(!a.atEnd()){
+            quint64 id;QString type;quint32 percent;QDBusObjectPath object;
+            a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
+            if(object.path()==current){found=true;m_progress=int(percent);}
+        }
+        a.endArray();
+        if(found)emit stateChanged();
+        else finishJob(0,QDBusObjectPath(current),-1);
+    });
 }
-void UpdateBackend::finishJob(quint64,const QString &jobPath,int status){
-    if(jobPath!=m_jobPath)return;m_poll.stop();
+void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
+    if(object.path()!=m_jobPath||m_backgroundLoop)return;
+    m_poll.stop();
+    const auto phase=m_phase;
+    if(status!=0||phase!="Acquire")m_guard.end();
+    if(phase.startsWith("external-")){
+        m_busy=false;m_jobPath.clear();
+        m_status=tr("The previous update job is no longer active.");
+        checkPendingReboot();emit stateChanged();return;
+    }
     if(status!=0){m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");setError(tr("Update failed (status %1).").arg(status));return;}
-    const auto phase=m_settings.value("jobPhase").toString();m_jobPath.clear();m_settings.remove("jobPath");
+    m_jobPath.clear();
+    if(phase=="AutoAcquire"){
+        m_busy=false;m_progress=100;
+        m_settings.setValue("downloadedVersion",m_jobVersion);
+        m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        m_status=tr("Update ready to install");emit stateChanged();return;
+    }m_settings.remove("jobPath");
     if(phase=="Acquire"){m_settings.setValue("jobPhase","Install");startJob("Install");return;}
     m_busy=false;m_settings.remove("jobVersion");m_settings.remove("jobPhase");m_settings.remove("downloadedVersion");m_progress=100;m_rebootRequired=true;
     m_status=tr("Update installed. Restart Tuxphone to finish.");
@@ -263,13 +303,13 @@ void UpdateBackend::finishJob(quint64,const QString &jobPath,int status){
     if(version!=m_jobVersion){sendNotification(tr("Update installed"),m_status);m_settings.setValue("notifiedRebootVersion",m_jobVersion);}
     emit stateChanged();
 }
-void UpdateBackend::setError(const QString&s){m_error=s;m_status=tr("Update could not be completed.");emit stateChanged();}
+void UpdateBackend::setError(const QString&s){if(!m_busy)m_guard.end();m_error=s;m_status=tr("Update could not be completed.");emit stateChanged();}
 void UpdateBackend::reboot(){
     if(!m_rebootRequired)return;auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
     msg.setArguments({true});m_bus.asyncCall(msg);
 }
-void UpdateBackend::backgroundJobRemoved(quint64,const QString &jobPath,int status){
-    if(!m_backgroundLoop||jobPath!=m_backgroundJobPath)return;
+void UpdateBackend::backgroundJobRemoved(quint64,const QDBusObjectPath &jobPath,int status){
+    if(!m_backgroundLoop||jobPath.path()!=m_backgroundJobPath)return;
     m_backgroundJobStatus=status;
     m_backgroundLoop->quit();
 }
@@ -299,11 +339,17 @@ int UpdateBackend::backgroundCheck(){
     }
     if(!networkAllowsAutomaticDownload())return 0;
     if(m_settings.value("downloadedVersion").toString()==version)return 0;
+    SleepGuard guard;
+    if(!guard.begin()){
+        sendNotification(tr("Automatic download failed"),tr("Could not prevent sleep during the update."));
+        qWarning()<<tr("Could not prevent sleep during the update.");
+        return 1;
+    }
     auto list=QDBusMessage::createMethodCall(service,manager,managerIface,"ListJobs");
     const auto jobs=m_bus.call(list,QDBus::Block,10000);
     if(jobs.type()==QDBusMessage::ErrorMessage)return 1;
     if(!jobs.arguments().isEmpty()){
-        QDBusArgument array=jobs.arguments().first().value<QDBusArgument>();
+        const QDBusArgument array=jobs.arguments().first().value<QDBusArgument>();
         array.beginArray();
         while(!array.atEnd()){
             quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
@@ -312,6 +358,7 @@ int UpdateBackend::backgroundCheck(){
         }
         array.endArray();
     }
+    m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
     auto acquire=QDBusMessage::createMethodCall(service,path,iface,"Acquire");
     acquire.setArguments({version,QVariant::fromValue(quint64(0))});
     const auto started=m_bus.call(acquire,QDBus::Block,30000);
@@ -320,12 +367,27 @@ int UpdateBackend::backgroundCheck(){
     m_settings.setValue("jobPath",m_backgroundJobPath);
     m_settings.setValue("jobVersion",version);
     m_settings.setValue("jobPhase","AutoAcquire");
+    m_settings.sync();
     m_backgroundJobStatus=-1;
     QEventLoop loop;m_backgroundLoop=&loop;
-    m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QString,int)));
-    QTimer::singleShot(4*60*60*1000,&loop,&QEventLoop::quit);
+    QTimer watchdog;
+    connect(&watchdog,&QTimer::timeout,&loop,[&]{
+        const auto reply=m_bus.call(list,QDBus::Block,5000);
+        if(reply.signature()!="a(tsuo)")return;
+        const auto a=reply.arguments().first().value<QDBusArgument>();
+        a.beginArray();
+        bool found=false;
+        while(!a.atEnd()){
+            quint64 id;QString type;quint32 percent;QDBusObjectPath object;
+            a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
+            found |= object.path()==m_backgroundJobPath;
+        }
+        a.endArray();
+        if(!found)loop.quit();
+    });
+    watchdog.start(15000);
     loop.exec();
-    m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QString,int)));
+    m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
     m_backgroundLoop=nullptr;
     if(m_backgroundJobStatus!=0){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");

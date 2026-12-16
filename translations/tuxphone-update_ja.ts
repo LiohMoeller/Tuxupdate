@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="ja">
  <context><name>UpdateBackend</name>
+  <message><source>Could not prevent sleep during the update.</source><translation>更新中のスリープを防止できませんでした。</translation></message>
   <message><source>Ready</source><translation>準備完了</translation></message>
   <message><source>Checking for updates…</source><translation>アップデートを確認しています…</translation></message>
   <message><source>System update service unavailable.</source><translation>システムアップデートサービスを利用できません。</translation></message>

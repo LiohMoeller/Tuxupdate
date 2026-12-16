@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="fr">
  <context><name>UpdateBackend</name>
+  <message><source>Could not prevent sleep during the update.</source><translation>Impossible d’empêcher la mise en veille pendant la mise à jour.</translation></message>
   <message><source>Ready</source><translation>Prêt</translation></message>
   <message><source>Checking for updates…</source><translation>Recherche des mises à jour…</translation></message>
   <message><source>System update service unavailable.</source><translation>Le service de mise à jour du système est indisponible.</translation></message>

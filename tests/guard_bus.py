@@ -1,0 +1,68 @@
+"""Run under dbus-run-session, with a private mock system bus."""
+import os
+import select
+import subprocess
+import time
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+DBusGMainLoop(set_as_default=True)
+os.environ['DBUS_SYSTEM_BUS_ADDRESS'] = os.environ['DBUS_SESSION_BUS_ADDRESS']
+bus = dbus.SessionBus()
+ctx = GLib.MainContext.default()
+owner = 'ch.spacefun.Tuxupdate.gtest'
+jobs = []
+denied = False
+pipes = []
+
+class Login(dbus.service.Object):
+    @dbus.service.method('org.freedesktop.login1.Manager', in_signature='ssss', out_signature='h')
+    def Inhibit(self, what, who, why, mode):
+        assert (what, who, mode) == ('sleep', 'Tuxupdate', 'block')
+        if denied:
+            raise dbus.DBusException('Denied')
+        read, write = os.pipe()
+        pipes.append(read)
+        fd = dbus.types.UnixFd(write)
+        os.close(write)
+        return fd
+
+class Manager(dbus.service.Object):
+    @dbus.service.method('org.freedesktop.sysupdate1.Manager', in_signature='', out_signature='a(tsuo)')
+    def ListJobs(self):
+        return jobs
+
+login = Login(bus, '/org/freedesktop/login1')
+manager = Manager(bus, '/org/freedesktop/sysupdate1')
+bus.request_name('org.freedesktop.login1')
+bus.request_name('org.freedesktop.sysupdate1')
+
+def pump(seconds, done=lambda: False):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and not done():
+        ctx.iteration(False)
+        time.sleep(.01)
+
+def start():
+    bus.request_name(owner)
+    p = subprocess.Popen(['build/tuxphone-update', '--guard', owner])
+    pump(5, lambda: p.poll() is not None or bus.name_has_owner(owner+'.Ready'))
+    return p
+
+for phase in ('acquire','install','update'):
+    p = start()
+    assert p.poll() is None and bus.name_has_owner(owner+'.Ready')
+    read = pipes.pop()
+    jobs[:] = [(1, phase, 55, '/job/1')]
+    bus.release_name(owner)  # caller exits or times out
+    pump(1.6)
+    assert not select.select([read], [], [], 0)[0]
+    jobs.clear()  # success, cancellation and failure all remove the job
+    pump(4, lambda: p.poll() is not None)
+    assert p.poll() == 0 and os.read(read, 1) == b''
+    os.close(read)
+denied = True
+assert start().poll() == 1
+assert not bus.name_has_owner(owner+'.Ready')

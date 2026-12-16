@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="de">
  <context><name>UpdateBackend</name>
+  <message><source>Could not prevent sleep during the update.</source><translation>Der Ruhezustand konnte während des Updates nicht verhindert werden.</translation></message>
   <message><source>Ready</source><translation>Bereit</translation></message>
   <message><source>Checking for updates…</source><translation>Suche nach Updates…</translation></message>
   <message><source>System update service unavailable.</source><translation>Der Systemupdatedienst ist nicht verfügbar.</translation></message>
