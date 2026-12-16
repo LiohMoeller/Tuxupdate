@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="de">
  <context><name>UpdateBackend</name>
+  <message><source>Restart required</source><translation>Neustart erforderlich</translation></message>
+  <message><source>The update is installed. Restart the system to use the new version.</source><translation>Das Update ist installiert. Starte das System neu, um die neue Version zu verwenden.</translation></message>
+  <message><source>Could not start update.</source><translation>Das Update konnte nicht gestartet werden.</translation></message>
+  <message><source>Update installed</source><translation>Update installiert</translation></message>
   <message><source>Could not prevent sleep during the update.</source><translation>Der Ruhezustand konnte während des Updates nicht verhindert werden.</translation></message>
   <message><source>Ready</source><translation>Bereit</translation></message>
   <message><source>Checking for updates…</source><translation>Suche nach Updates…</translation></message>

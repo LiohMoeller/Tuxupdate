@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="ja">
  <context><name>UpdateBackend</name>
+  <message><source>Restart required</source><translation>再起動が必要です</translation></message>
+  <message><source>The update is installed. Restart the system to use the new version.</source><translation>アップデートがインストールされました。新しいバージョンを使用するにはシステムを再起動してください。</translation></message>
+  <message><source>Could not start update.</source><translation>アップデートを開始できませんでした。</translation></message>
+  <message><source>Update installed</source><translation>アップデートをインストールしました</translation></message>
   <message><source>Could not prevent sleep during the update.</source><translation>更新中のスリープを防止できませんでした。</translation></message>
   <message><source>Ready</source><translation>準備完了</translation></message>
   <message><source>Checking for updates…</source><translation>アップデートを確認しています…</translation></message>
