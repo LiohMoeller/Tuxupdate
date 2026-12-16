@@ -6,7 +6,7 @@
  <description><p>Review and install signed Tuxphone system updates.</p></description>
  <launchable type="desktop-id">ch.spacefun.tuxphone-update.desktop</launchable>
  <url type="homepage">https://tuxphone.spacefun.ch/</url>
- <url type="vcs-browser">https://github.com/LiohMoeller/Tuxphone-Update</url>
+ <url type="vcs-browser">https://github.com/LiohMoeller/Tuxupdate</url>
  <provides><binary>tuxphone-update</binary></provides>
  <releases><release version="0.1.0-alpha.1" date="2026-12-15"/></releases>
  <content_rating type="oars-1.1"/>
