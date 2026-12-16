@@ -169,6 +169,10 @@ bool UpdateBackend::protect() {
 }
 void UpdateBackend::startJob(const QString &method) {
     m_busy=true;
+    if(!m_submitting){
+        m_submitting=QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission");
+        if(!m_submitting){m_busy=false;setError(tr("A system update is already running."));return;}
+    }
     call(manager,managerIface,"ListJobs",{},[this,method](const QDBusMessage &jobs){
         if(jobs.type()==QDBusMessage::ErrorMessage){m_busy=false;setError(jobs.errorMessage());return;}
         if(!jobs.arguments().isEmpty()){
@@ -282,7 +286,7 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     if(object.path()!=m_jobPath||m_backgroundLoop)return;
     m_poll.stop();
     const auto phase=m_phase;
-    if(status!=0||phase!="Acquire")m_guard.end();
+    if(status!=0||phase!="Acquire"){m_guard.end();releaseSubmission();}
     if(phase.startsWith("external-")){
         m_busy=false;m_jobPath.clear();
         m_status=tr("The previous update job is no longer active.");
@@ -303,7 +307,11 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     if(version!=m_jobVersion){sendNotification(tr("Update installed"),m_status);m_settings.setValue("notifiedRebootVersion",m_jobVersion);}
     emit stateChanged();
 }
-void UpdateBackend::setError(const QString&s){if(!m_busy)m_guard.end();m_error=s;m_status=tr("Update could not be completed.");emit stateChanged();}
+void UpdateBackend::releaseSubmission(){
+    if(m_submitting)QDBusConnection::sessionBus().unregisterService("ch.spacefun.Tuxupdate.Submission");
+    m_submitting=false;
+}
+void UpdateBackend::setError(const QString&s){if(!m_busy){m_guard.end();releaseSubmission();}m_error=s;m_status=tr("Update could not be completed.");emit stateChanged();}
 void UpdateBackend::reboot(){
     if(!m_rebootRequired)return;auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
     msg.setArguments({true});m_bus.asyncCall(msg);
@@ -337,8 +345,27 @@ int UpdateBackend::backgroundCheck(){
         }
         return 0;
     }
+    // Also protect an external job discovered on a timer tick.
+    auto running=QDBusMessage::createMethodCall(service,manager,managerIface,"ListJobs");
+    const auto snapshot=m_bus.call(running,QDBus::Block,10000);
+    if(snapshot.signature()!="a(tsuo)")return 1;
+    const auto queue=snapshot.arguments().first().value<QDBusArgument>();
+    queue.beginArray();
+    bool existing=false;
+    while(!queue.atEnd()){
+        quint64 id;QString type;quint32 percent;QDBusObjectPath object;
+        queue.beginStructure();queue>>id>>type>>percent>>object;queue.endStructure();
+        existing |= type=="acquire"||type=="install"||type=="update";
+    }
+    queue.endArray();
+    if(existing){
+        if(!protect()){sendNotification(tr("Automatic download failed"),m_error);return 1;}
+        return 0;
+    }
     if(!networkAllowsAutomaticDownload())return 0;
     if(m_settings.value("downloadedVersion").toString()==version)return 0;
+    // The background process exits on return, releasing this bus name.
+    if(!QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission"))return 0;
     SleepGuard guard;
     if(!guard.begin()){
         sendNotification(tr("Automatic download failed"),tr("Could not prevent sleep during the update."));
@@ -391,7 +418,7 @@ int UpdateBackend::backgroundCheck(){
     m_backgroundLoop=nullptr;
     if(m_backgroundJobStatus!=0){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-        if(m_backgroundJobStatus>=0)sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxphone Update."));
+        sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxphone Update."));
         return 1;
     }
     m_settings.setValue("downloadedVersion",version);

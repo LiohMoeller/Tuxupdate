@@ -75,6 +75,8 @@ private:
     SleepGuard m_guard;
     QString m_phase;
     bool protect();
+    bool m_submitting=false;
+    void releaseSubmission();
     bool m_pollPending = false;
     QTimer m_poll;
     QSettings m_settings;
