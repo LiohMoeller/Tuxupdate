@@ -22,8 +22,8 @@
   <message><source>Version %1 is ready to review. Open Tuxupdate.</source><translation>バージョン %1 を確認できます。Tuxupdate を開いてください。</translation></message>
    <message><source>Download updates automatically</source><translation>アップデートを自動的にダウンロード</translation></message>
   <message><source>Download network</source><translation>ダウンロードに使用するネットワーク</translation></message>
-  <message><source>Wi-Fi only</source><translation>Wi-Fi のみ</translation></message>
-  <message><source>Wi-Fi and mobile data</source><translation>Wi-Fi とモバイルデータ</translation></message>
+  <message><source>Unmetered Wi-Fi and Ethernet</source><translation>従量制でない Wi-Fi と有線 LAN</translation></message>
+  <message><source>Also allow mobile data</source><translation>モバイルデータ通信も許可</translation></message>
   <message><source>The download runs in the background. Installation and restart always require your confirmation.</source><translation>ダウンロードはバックグラウンドで実行されます。インストールと再起動には必ず確認が必要です。</translation></message>
   <message><source>Update downloaded and verified — ready to install</source><translation>アップデートをダウンロードして検証しました — インストールできます</translation></message>
   <message><source>Install update</source><translation>アップデートをインストール</translation></message>

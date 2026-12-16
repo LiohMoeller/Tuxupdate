@@ -22,8 +22,8 @@
   <message><source>Version %1 is ready to review. Open Tuxupdate.</source><translation>La versione %1 è pronta per essere esaminata. Apri Tuxupdate.</translation></message>
    <message><source>Download updates automatically</source><translation>Scarica automaticamente gli aggiornamenti</translation></message>
   <message><source>Download network</source><translation>Rete di download</translation></message>
-  <message><source>Wi-Fi only</source><translation>Solo Wi-Fi</translation></message>
-  <message><source>Wi-Fi and mobile data</source><translation>Wi-Fi e rete mobile</translation></message>
+  <message><source>Unmetered Wi-Fi and Ethernet</source><translation>Wi-Fi ed Ethernet senza limiti di consumo</translation></message>
+  <message><source>Also allow mobile data</source><translation>Consenti anche i dati mobili</translation></message>
   <message><source>The download runs in the background. Installation and restart always require your confirmation.</source><translation>Il download viene eseguito in background. L’installazione e il riavvio richiedono sempre la tua conferma.</translation></message>
   <message><source>Update downloaded and verified — ready to install</source><translation>Aggiornamento scaricato e verificato — pronto per l’installazione</translation></message>
   <message><source>Install update</source><translation>Installa aggiornamento</translation></message>
