@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 Kirigami.ApplicationWindow {
     id: root
+    visible: true
     title: qsTr("Tuxphone Update")
     minimumWidth: 320; minimumHeight: 480
     pageStack.initialPage: mainPage

@@ -41,6 +41,14 @@ jobs:
           test "$(dpkg-deb -f "$package" Package)" = tuxphone-update
           test "$(dpkg-deb -f "$package" Version)" = "$version"
           test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
+      - name: Start the packaged Kirigami window
+        run: |
+          set -eu
+          package="../tuxphone-update_$(dpkg-parsechangelog -S Version)_$(dpkg --print-architecture).deb"
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$package"
+          cd /tmp
+          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+          timeout 30s dbus-run-session -- /usr/bin/tuxphone-update --smoke-test
       - name: Collect artifacts
         run: mkdir -p artifacts && cp ../tuxphone-update_*.deb artifacts/
       - uses: actions/upload-artifact@v4

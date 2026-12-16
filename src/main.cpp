@@ -1,6 +1,8 @@
 #include "updatebackend.h"
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QQuickWindow>
+#include <QTimer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QTranslator>
@@ -35,10 +37,17 @@ int main(int argc, char *argv[]) {
     QGuiApplication::setOrganizationName("Spacefun");
     QGuiApplication::setOrganizationDomain("spacefun.ch");
     QTranslator translator; loadTranslation(app,translator);
-    QQmlApplicationEngine engine;
     UpdateBackend backend;
+    QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("updateBackend", &backend);
     engine.loadFromModule("Tuxphone.Update", "Main");
     if (engine.rootObjects().isEmpty()) return 1;
+    if (arguments.contains("--smoke-test")) {
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        if (!window) return 2;
+        QTimer::singleShot(1500, &app, [&app, window] {
+            app.exit(app.allWindows().contains(window) && window->isVisible() ? 0 : 3);
+        });
+    }
     return app.exec();
 }
