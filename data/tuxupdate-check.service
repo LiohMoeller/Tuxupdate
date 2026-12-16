@@ -1,0 +1,5 @@
+[Unit]
+Description=Check for system updates
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/tuxupdate --background-check

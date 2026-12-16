@@ -5,7 +5,16 @@
 #include <QTimer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QSettings>
 #include <QTranslator>
+static void migrateSettings() {
+    QSettings current;
+    if (!current.allKeys().isEmpty()) return;
+    QSettings previous("Spacefun", "Tuxphone Update");
+    for (const auto &key : previous.allKeys())
+        current.setValue(key, previous.value(key));
+    current.sync();
+}
 #include <QLocale>
 #include <QStandardPaths>
 #include <QStringList>
@@ -13,7 +22,7 @@ static void loadTranslation(QCoreApplication &app, QTranslator &translator) {
     QString language=QLocale::system().name().section('_',0,0);
     if(language=="pt") language="pt_BR";
     const QString file=QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-        "tuxphone-update/translations/tuxphone-update_"+language+".qm");
+        "tuxupdate/translations/tuxupdate_"+language+".qm");
     if(!file.isEmpty()&&translator.load(file)) app.installTranslator(&translator);
 }
 int main(int argc, char *argv[]) {
@@ -25,22 +34,25 @@ int main(int argc, char *argv[]) {
     }
     if (arguments.contains("--background-check")) {
         QCoreApplication app(argc, argv);
-        QCoreApplication::setApplicationName("Tuxphone Update");
+        QCoreApplication::setApplicationName("Tuxupdate");
         QCoreApplication::setOrganizationName("Spacefun");
         QCoreApplication::setOrganizationDomain("spacefun.ch");
+        migrateSettings();
         QTranslator translator; loadTranslation(app,translator);
         UpdateBackend backend;
         return backend.backgroundCheck();
     }
     QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName("Tuxphone Update");
+    QGuiApplication::setApplicationName("Tuxupdate");
     QGuiApplication::setOrganizationName("Spacefun");
     QGuiApplication::setOrganizationDomain("spacefun.ch");
+    migrateSettings();
     QTranslator translator; loadTranslation(app,translator);
+    QGuiApplication::setDesktopFileName("ch.spacefun.tuxupdate");
     UpdateBackend backend;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("updateBackend", &backend);
-    engine.loadFromModule("Tuxphone.Update", "Main");
+    engine.loadFromModule("Tuxupdate", "Main");
     if (engine.rootObjects().isEmpty()) return 1;
     if (arguments.contains("--smoke-test")) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());

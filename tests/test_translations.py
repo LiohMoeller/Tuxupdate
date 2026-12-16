@@ -6,7 +6,7 @@ class TranslationCatalogTest(unittest.TestCase):
         root = Path(__file__).parents[1] / "translations"
         expected = {"de", "en", "fr", "it", "es", "nl", "pt_BR", "ja"}
         found = set()
-        for path in root.glob("tuxphone-update_*.ts"):
+        for path in root.glob("tuxupdate_*.ts"):
             tree = ET.parse(path)
             language = tree.getroot().attrib["language"]
             found.add(language)

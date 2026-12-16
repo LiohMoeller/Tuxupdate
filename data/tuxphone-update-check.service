@@ -1,5 +1,0 @@
-[Unit]
-Description=Check for Tuxphone system updates
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/tuxphone-update --background-check

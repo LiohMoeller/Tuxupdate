@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Tuxupdate
+Comment=Keep your system up to date
+Comment[de]=Halte dein System auf dem neuesten Stand
+Exec=tuxupdate
+Icon=ch.spacefun.tuxupdate
+Terminal=false
+Type=Application
+Categories=System;Settings;

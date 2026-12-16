@@ -5,11 +5,11 @@ import org.kde.kirigami as Kirigami
 Kirigami.ApplicationWindow {
     id: root
     visible: true
-    title: qsTr("Tuxphone Update")
+    title: qsTr("Tuxupdate")
     minimumWidth: 320; minimumHeight: 480
     pageStack.initialPage: mainPage
     globalDrawer: Kirigami.GlobalDrawer {
-        title: qsTr("Tuxphone Update")
+        title: qsTr("Tuxupdate")
         actions: [
             Kirigami.Action { text: qsTr("Updates"); icon.name: "system-software-update"; onTriggered: pageStack.pop(mainPage) },
             Kirigami.Action { text: qsTr("Settings"); icon.name: "settings-configure"; onTriggered: pageStack.push(settingsPage) }
@@ -24,7 +24,7 @@ Kirigami.ApplicationWindow {
                 Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
                 Kirigami.Icon { source: updateBackend.rebootRequired ? "system-reboot" : "system-software-update"; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 84; Layout.preferredHeight: 84 }
                 Label {
-                    text: updateBackend.rebootRequired ? qsTr("Update installed") : updateBackend.updateAvailable ? qsTr("An update is available") : updateBackend.busy ? updateBackend.status : qsTr("Your Tuxphone is up to date")
+                    text: updateBackend.rebootRequired ? qsTr("Update installed") : updateBackend.updateAvailable ? qsTr("An update is available") : updateBackend.busy ? updateBackend.status : qsTr("Your system is up to date")
                     font.pixelSize: Kirigami.Theme.defaultFont.pixelSize*1.3; font.weight: Font.DemiBold
                     wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true
                 }
@@ -65,7 +65,7 @@ Kirigami.ApplicationWindow {
         standardButtons: Dialog.Ok|Dialog.Cancel; onAccepted: updateBackend.installUpdate()
     }
     Kirigami.PromptDialog {
-        id: rebootDialog; title: qsTr("Restart Tuxphone?")
+        id: rebootDialog; title: qsTr("Restart the system?")
         subtitle: qsTr("The update is installed. Restart to start the new version.")
         standardButtons: Dialog.Ok|Dialog.Cancel; onAccepted: updateBackend.reboot()
     }

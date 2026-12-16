@@ -47,7 +47,7 @@ def pump(seconds, done=lambda: False):
 
 def start():
     bus.request_name(owner)
-    p = subprocess.Popen(['build/tuxphone-update', '--guard', owner])
+    p = subprocess.Popen(['build/tuxupdate', '--guard', owner])
     pump(5, lambda: p.poll() is not None or bus.name_has_owner(owner+'.Ready'))
     return p
 

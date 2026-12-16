@@ -30,30 +30,30 @@ jobs:
       - name: Build Debian package
         run: dpkg-buildpackage -us -uc -b
       - name: Check Debian packages
-        run: lintian ../tuxphone-update_*.deb
+        run: lintian ../tuxupdate_*.deb
       - name: Verify package metadata
         run: |
           set -euo pipefail
           version="$(dpkg-parsechangelog -S Version)"
           arch="$(dpkg --print-architecture)"
-          package="../tuxphone-update_${version}_${arch}.deb"
+          package="../tuxupdate_${version}_${arch}.deb"
           test -s "$package"
-          test "$(dpkg-deb -f "$package" Package)" = tuxphone-update
+          test "$(dpkg-deb -f "$package" Package)" = tuxupdate
           test "$(dpkg-deb -f "$package" Version)" = "$version"
           test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
       - name: Start the packaged Kirigami window
         run: |
           set -eu
-          package="../tuxphone-update_$(dpkg-parsechangelog -S Version)_$(dpkg --print-architecture).deb"
+          package="../tuxupdate_$(dpkg-parsechangelog -S Version)_$(dpkg --print-architecture).deb"
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$package"
           cd /tmp
           export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
-          timeout 30s dbus-run-session -- /usr/bin/tuxphone-update --smoke-test
+          timeout 30s dbus-run-session -- /usr/bin/tuxupdate --smoke-test
       - name: Collect artifacts
-        run: mkdir -p artifacts && cp ../tuxphone-update_*.deb artifacts/
+        run: mkdir -p artifacts && cp ../tuxupdate_*.deb artifacts/
       - uses: actions/upload-artifact@v4
         with:
-          name: tuxphone-update-${{ matrix.arch }}
+          name: tuxupdate-${{ matrix.arch }}
           if-no-files-found: error
           path: artifacts/*.deb
 
@@ -64,7 +64,7 @@ jobs:
       startsWith(github.event.head_commit.message, 'Release v')
     needs: build
     runs-on: ubuntu-latest
-    concurrency: tuxphone-update-release
+    concurrency: tuxupdate-release
     permissions:
       contents: write
     steps:
@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: tuxphone-update-*
+          pattern: tuxupdate-*
           path: packages
           merge-multiple: true
       - name: Verify and publish release assets
@@ -89,20 +89,20 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           mkdir assets
           for arch in amd64 arm64; do
-            package="tuxphone-update_${version}_${arch}.deb"
+            package="tuxupdate_${version}_${arch}.deb"
             test -s "packages/$package"
-            test "$(dpkg-deb -f "packages/$package" Package)" = tuxphone-update
+            test "$(dpkg-deb -f "packages/$package" Package)" = tuxupdate
             test "$(dpkg-deb -f "packages/$package" Version)" = "$version"
             test "$(dpkg-deb -f "packages/$package" Architecture)" = "$arch"
             cp "packages/$package" assets/
           done
-          (cd assets && sha256sum tuxphone-update_*.deb > SHA256SUMS)
+          (cd assets && sha256sum tuxupdate_*.deb > SHA256SUMS)
           (cd assets && sha256sum -c SHA256SUMS)
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $tag already exists; refusing to overwrite assets."
             exit 1
           fi
-          gh release create "$tag" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Tuxphone Update $version" --generate-notes
+          gh release create "$tag" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Tuxupdate $version" --generate-notes
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,tagName,targetCommitish,isDraft,assets
 
@@ -111,7 +111,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
           cmp assets/SHA256SUMS verified/SHA256SUMS
           for arch in amd64 arm64; do
-            deb="tuxphone-update_${version}_${arch}.deb"
+            deb="tuxupdate_${version}_${arch}.deb"
             published="${deb//\~/.}"
             if test -f "verified/$published"; then mv "verified/$published" "verified/$deb"; fi
             cmp "assets/$deb" "verified/$deb"

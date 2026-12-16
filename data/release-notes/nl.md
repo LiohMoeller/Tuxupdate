@@ -1,3 +1,3 @@
 # Releaseopmerkingen
 
-Gelokaliseerde releaseopmerkingen worden per Tuxphone-versie bijgewerkt.
+Gelokaliseerde releaseopmerkingen worden per Tuxupdate-versie bijgewerkt.

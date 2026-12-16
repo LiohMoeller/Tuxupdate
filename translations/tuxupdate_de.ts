@@ -5,21 +5,21 @@
   <message><source>Ready</source><translation>Bereit</translation></message>
   <message><source>Checking for updates…</source><translation>Suche nach Updates…</translation></message>
   <message><source>System update service unavailable.</source><translation>Der Systemupdatedienst ist nicht verfügbar.</translation></message>
-  <message><source>Tuxphone is up to date.</source><translation>Tuxphone ist auf dem neuesten Stand.</translation></message>
+  <message><source>The system is up to date.</source><translation>System ist auf dem neuesten Stand.</translation></message>
   <message><source>A new version is available.</source><translation>Eine neue Version ist verfügbar.</translation></message>
   <message><source>Release notes: %1</source><translation>Versionshinweise: %1</translation></message>
   <message><source>Downloading and verifying update…</source><translation>Update wird heruntergeladen und überprüft…</translation></message>
   <message><source>Installing update…</source><translation>Update wird installiert…</translation></message>
   <message><source>A system update is already running.</source><translation>Ein Systemupdate läuft bereits.</translation></message>
   <message><source>An update is still running.</source><translation>Ein Update wird weiterhin ausgeführt.</translation></message>
-  <message><source>Update installed. Restart Tuxphone to finish.</source><translation>Update installiert. Starte Tuxphone neu, um den Vorgang abzuschliessen.</translation></message>
+  <message><source>Update installed. Restart the system to finish.</source><translation>Update installiert. Starte das System neu, um den Vorgang abzuschliessen.</translation></message>
   <message><source>Update failed (status %1).</source><translation>Update fehlgeschlagen (Status %1).</translation></message>
   <message><source>Update could not be completed.</source><translation>Das Update konnte nicht abgeschlossen werden.</translation></message>
   <message><source>Battery level is below 30%. Connect the charger before installing the update.</source><translation>Der Akkustand liegt unter 30 %. Schließe das Ladegerät an, bevor du das Update installierst.</translation></message>
   <message><source>An installed update is waiting for a restart.</source><translation>Ein installiertes Update wartet auf einen Neustart.</translation></message>
   <message><source>The previous update job is no longer active.</source><translation>Der vorherige Updateauftrag ist nicht mehr aktiv.</translation></message>
-  <message><source>Tuxphone update available</source><translation>Tuxphone-Update verfügbar</translation></message>
-  <message><source>Version %1 is ready to review. Open Tuxphone Update.</source><translation>Version %1 kann jetzt geprüft werden. Öffne Tuxphone Update.</translation></message>
+  <message><source>System update available</source><translation>Systemupdate verfügbar</translation></message>
+  <message><source>Version %1 is ready to review. Open Tuxupdate.</source><translation>Version %1 kann jetzt geprüft werden. Öffne Tuxupdate.</translation></message>
    <message><source>Download updates automatically</source><translation>Updates automatisch herunterladen</translation></message>
   <message><source>Download network</source><translation>Download-Netzwerk</translation></message>
   <message><source>Wi-Fi only</source><translation>Nur über WLAN</translation></message>
@@ -28,18 +28,18 @@
   <message><source>Update downloaded and verified — ready to install</source><translation>Update heruntergeladen und überprüft – bereit zur Installation</translation></message>
   <message><source>Install update</source><translation>Update installieren</translation></message>
   <message><source>Automatic download failed</source><translation>Automatischer Download fehlgeschlagen</translation></message>
-  <message><source>The update could not be downloaded. You can try again in Tuxphone Update.</source><translation>Das Update konnte nicht heruntergeladen werden. Du kannst es in Tuxphone Update erneut versuchen.</translation></message>
+  <message><source>The update could not be downloaded. You can try again in Tuxupdate.</source><translation>Das Update konnte nicht heruntergeladen werden. Du kannst es in Tuxupdate erneut versuchen.</translation></message>
   <message><source>Update ready to install</source><translation>Update bereit zur Installation</translation></message>
-  <message><source>Version %1 has been downloaded and verified. Open Tuxphone Update to install it.</source><translation>Version %1 wurde heruntergeladen und überprüft. Öffne Tuxphone Update, um sie zu installieren.</translation></message>
+  <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>Version %1 wurde heruntergeladen und überprüft. Öffne Tuxupdate, um sie zu installieren.</translation></message>
 </context>
  <context><name>Main</name>
-  <message><source>Tuxphone Update</source><translation>Tuxphone Update</translation></message>
+  <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
   <message><source>Updates</source><translation>Updates</translation></message>
   <message><source>Settings</source><translation>Einstellungen</translation></message>
   <message><source>System update</source><translation>Systemupdate</translation></message>
   <message><source>Update installed</source><translation>Update installiert</translation></message>
   <message><source>An update is available</source><translation>Ein Update ist verfügbar</translation></message>
-  <message><source>Your Tuxphone is up to date</source><translation>Dein Tuxphone ist auf dem neuesten Stand</translation></message>
+  <message><source>Your system is up to date</source><translation>Dein System ist auf dem neuesten Stand</translation></message>
   <message><source>Installed version: %1</source><translation>Installierte Version: %1</translation></message>
   <message><source>Available version: %1</source><translation>Verfügbare Version: %1</translation></message>
   <message><source>Download and install</source><translation>Herunterladen und installieren</translation></message>
@@ -51,7 +51,7 @@
   <message><source>Downloads and installation always require your confirmation. Automatic downloads are not enabled.</source><translation>Downloads und Installation benötigen immer deine Zustimmung. Automatische Downloads sind nicht aktiviert.</translation></message>
   <message><source>Install system update?</source><translation>Systemupdate installieren?</translation></message>
   <message><source>Download and install version %1? Your personal files are kept.</source><translation>Version %1 herunterladen und installieren? Deine persönlichen Dateien bleiben erhalten.</translation></message>
-  <message><source>Restart Tuxphone?</source><translation>Tuxphone neu starten?</translation></message>
+  <message><source>Restart the system?</source><translation>System neu starten?</translation></message>
   <message><source>The update is installed. Restart to start the new version.</source><translation>Das Update ist installiert. Starte neu, um die neue Version zu verwenden.</translation></message>
  </context>
 </TS>

@@ -1,4 +1,4 @@
-Source: tuxphone-update
+Source: tuxupdate
 Section: utils
 Priority: optional
 Maintainer: Lioh Moeller <noreply@github.com>
@@ -7,9 +7,11 @@ Standards-Version: 4.7.2
 Rules-Requires-Root: no
 Homepage: https://github.com/LiohMoeller/Tuxupdate
 
-Package: tuxphone-update
+Package: tuxupdate
+Replaces: tuxphone-update
+Conflicts: tuxphone-update
 Architecture: arm64 amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, systemd-container (>= 257), qml6-module-org-kde-kirigami, qml6-module-qtquick-controls, qml6-module-qtquick-layouts,
  qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-templates, qml6-module-qtqml-workerscript
-Description: native Plasma Mobile system update client
- Signed Tuxphone OTA updates through systemd-sysupdated.
+Description: native Kirigami system update client
+ Signed OTA updates through systemd-sysupdated.

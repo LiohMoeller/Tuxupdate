@@ -1,12 +1,14 @@
-# Tuxphone Update
+# Tuxupdate
 
 [Deutsch](README.de.md) · [English](README.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Nederlands](README.nl.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md)
 
-Native Qt 6 / Kirigami client for the signed Tuxphone system update channel.
+Qt 6 / Kirigami system update client for Tuxphone and future TuxOS integration.
+
+Run `tuxupdate` to open the app. The user timer is `tuxupdate-check.timer`.
 
 ## Architecture
 
-Tuxphone Update is a non-root desktop client for the system service `org.freedesktop.sysupdate1`. It does not implement a second update engine. The service and `updatectl` are provided by the systemd 262 `systemd-container` package. Both clients use the same systemd-sysupdated job manager and Polkit authorization.
+Tuxupdate is a non-root desktop client for the system service `org.freedesktop.sysupdate1`. It does not implement a second update engine. The service and `updatectl` are provided by the systemd 262 `systemd-container` package. Both clients use the same systemd-sysupdated job manager and Polkit authorization.
 
 The application pins the exact version returned by `CheckNew()`, then invokes `Acquire(version)` and `Install(version)` for that same version. The systemd transfer definitions retain the existing signed checksum manifest, OpenPGP key pinning, partition matching and UKI verification.
 

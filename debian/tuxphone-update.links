@@ -1,1 +1,0 @@
-usr/lib/systemd/user/tuxphone-update-check.timer usr/lib/systemd/user/timers.target.wants/tuxphone-update-check.timer

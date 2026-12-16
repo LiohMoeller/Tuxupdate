@@ -1,0 +1,1 @@
+usr/lib/systemd/user/tuxupdate-check.timer usr/lib/systemd/user/timers.target.wants/tuxupdate-check.timer

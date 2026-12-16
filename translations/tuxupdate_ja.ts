@@ -5,21 +5,21 @@
   <message><source>Ready</source><translation>準備完了</translation></message>
   <message><source>Checking for updates…</source><translation>アップデートを確認しています…</translation></message>
   <message><source>System update service unavailable.</source><translation>システムアップデートサービスを利用できません。</translation></message>
-  <message><source>Tuxphone is up to date.</source><translation>Tuxphone は最新です。</translation></message>
+  <message><source>The system is up to date.</source><translation>システム は最新です。</translation></message>
   <message><source>A new version is available.</source><translation>新しいバージョンがあります。</translation></message>
   <message><source>Release notes: %1</source><translation>リリースノート: %1</translation></message>
   <message><source>Downloading and verifying update…</source><translation>アップデートをダウンロードして検証しています…</translation></message>
   <message><source>Installing update…</source><translation>アップデートをインストールしています…</translation></message>
   <message><source>A system update is already running.</source><translation>システムアップデートはすでに実行中です。</translation></message>
   <message><source>An update is still running.</source><translation>アップデートを実行中です。</translation></message>
-  <message><source>Update installed. Restart Tuxphone to finish.</source><translation>アップデートをインストールしました。完了するには Tuxphone を再起動してください。</translation></message>
+  <message><source>Update installed. Restart the system to finish.</source><translation>アップデートをインストールしました。完了するには システム を再起動してください。</translation></message>
   <message><source>Update failed (status %1).</source><translation>アップデートに失敗しました (状態 %1)。</translation></message>
   <message><source>Update could not be completed.</source><translation>アップデートを完了できませんでした。</translation></message>
   <message><source>Battery level is below 30%. Connect the charger before installing the update.</source><translation>バッテリー残量が 30% 未満です。アップデートをインストールする前に充電器を接続してください。</translation></message>
   <message><source>An installed update is waiting for a restart.</source><translation>インストール済みのアップデートは再起動待ちです。</translation></message>
   <message><source>The previous update job is no longer active.</source><translation>前回のアップデートジョブは実行されていません。</translation></message>
-  <message><source>Tuxphone update available</source><translation>Tuxphone のアップデートがあります</translation></message>
-  <message><source>Version %1 is ready to review. Open Tuxphone Update.</source><translation>バージョン %1 を確認できます。Tuxphone Update を開いてください。</translation></message>
+  <message><source>System update available</source><translation>システム のアップデートがあります</translation></message>
+  <message><source>Version %1 is ready to review. Open Tuxupdate.</source><translation>バージョン %1 を確認できます。Tuxupdate を開いてください。</translation></message>
    <message><source>Download updates automatically</source><translation>アップデートを自動的にダウンロード</translation></message>
   <message><source>Download network</source><translation>ダウンロードに使用するネットワーク</translation></message>
   <message><source>Wi-Fi only</source><translation>Wi-Fi のみ</translation></message>
@@ -28,18 +28,18 @@
   <message><source>Update downloaded and verified — ready to install</source><translation>アップデートをダウンロードして検証しました — インストールできます</translation></message>
   <message><source>Install update</source><translation>アップデートをインストール</translation></message>
   <message><source>Automatic download failed</source><translation>自動ダウンロードに失敗しました</translation></message>
-  <message><source>The update could not be downloaded. You can try again in Tuxphone Update.</source><translation>アップデートをダウンロードできませんでした。Tuxphone Update から再試行できます。</translation></message>
+  <message><source>The update could not be downloaded. You can try again in Tuxupdate.</source><translation>アップデートをダウンロードできませんでした。Tuxupdate から再試行できます。</translation></message>
   <message><source>Update ready to install</source><translation>アップデートをインストールできます</translation></message>
-  <message><source>Version %1 has been downloaded and verified. Open Tuxphone Update to install it.</source><translation>バージョン %1 をダウンロードして検証しました。Tuxphone Update を開いてインストールしてください。</translation></message>
+  <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>バージョン %1 をダウンロードして検証しました。Tuxupdate を開いてインストールしてください。</translation></message>
 </context>
  <context><name>Main</name>
-  <message><source>Tuxphone Update</source><translation>Tuxphone Update</translation></message>
+  <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
   <message><source>Updates</source><translation>アップデート</translation></message>
   <message><source>Settings</source><translation>設定</translation></message>
   <message><source>System update</source><translation>システムアップデート</translation></message>
   <message><source>Update installed</source><translation>アップデートをインストールしました</translation></message>
   <message><source>An update is available</source><translation>利用可能なアップデートがあります</translation></message>
-  <message><source>Your Tuxphone is up to date</source><translation>Tuxphone は最新です</translation></message>
+  <message><source>Your system is up to date</source><translation>システム は最新です</translation></message>
   <message><source>Installed version: %1</source><translation>インストール済みバージョン: %1</translation></message>
   <message><source>Available version: %1</source><translation>利用可能なバージョン: %1</translation></message>
   <message><source>Download and install</source><translation>ダウンロードしてインストール</translation></message>
@@ -51,7 +51,7 @@
   <message><source>Downloads and installation always require your confirmation. Automatic downloads are not enabled.</source><translation>ダウンロードとインストールには必ず確認が必要です。自動ダウンロードは無効です。</translation></message>
   <message><source>Install system update?</source><translation>システムアップデートをインストールしますか？</translation></message>
   <message><source>Download and install version %1? Your personal files are kept.</source><translation>バージョン %1 をダウンロードしてインストールしますか？個人ファイルは保持されます。</translation></message>
-  <message><source>Restart Tuxphone?</source><translation>Tuxphone を再起動しますか？</translation></message>
+  <message><source>Restart the system?</source><translation>システム を再起動しますか？</translation></message>
   <message><source>The update is installed. Restart to start the new version.</source><translation>アップデートをインストールしました。新しいバージョンを起動するには再起動してください。</translation></message>
  </context>
 </TS>

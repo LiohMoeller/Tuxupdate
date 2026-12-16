@@ -51,7 +51,7 @@ void UpdateBackend::loadInstalledVersion() {
 void UpdateBackend::sendNotification(const QString &title,const QString &body){
     if(!notificationsEnabled())return;
     auto notify=QDBusMessage::createMethodCall("org.freedesktop.Notifications","/org/freedesktop/Notifications","org.freedesktop.Notifications","Notify");
-    notify.setArguments({"Tuxphone Update",uint(0),"system-software-update",title,body,QStringList{},QVariantMap{{"urgency",uint(1)},{"desktop-entry","ch.spacefun.tuxphone-update"}},int(0)});
+    notify.setArguments({"Tuxupdate",uint(0),"system-software-update",title,body,QStringList{},QVariantMap{{"urgency",uint(1)},{"desktop-entry","ch.spacefun.tuxupdate"}},int(0)});
     QDBusConnection::sessionBus().asyncCall(notify);
 }
 void UpdateBackend::checkPendingReboot(){
@@ -61,7 +61,7 @@ void UpdateBackend::checkPendingReboot(){
         if(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion){
             m_rebootRequired=true;m_status=tr("An installed update is waiting for a restart.");
             if(m_settings.value("notifiedRebootVersion").toString()!=installed){
-                sendNotification(tr("Restart required"),tr("The update is installed. Restart Tuxphone to use the new version."));
+                sendNotification(tr("Restart required"),tr("The update is installed. Restart the system to use the new version."));
                 m_settings.setValue("notifiedRebootVersion",installed);
             }
             emit stateChanged();
@@ -86,7 +86,7 @@ bool UpdateBackend::batterySafe(QString *reason) const {
 void UpdateBackend::applyTimerState(){
     auto msg=QDBusMessage::createMethodCall("org.freedesktop.systemd1","/org/freedesktop/systemd1",
         "org.freedesktop.systemd1.Manager",autoCheck()?"StartUnit":"StopUnit");
-    msg.setArguments({"tuxphone-update-check.timer","replace"});
+    msg.setArguments({"tuxupdate-check.timer","replace"});
     QDBusConnection::sessionBus().asyncCall(msg);
 }
 void UpdateBackend::setAutoCheck(bool enabled){
@@ -142,7 +142,7 @@ void UpdateBackend::refresh() {
         const auto now=QDateTime::currentDateTime();
         m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
         m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
-        if(m_availableVersion.isEmpty()){m_status=tr("Tuxphone is up to date.");m_releaseNotes.clear();emit stateChanged();return;}
+        if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");m_releaseNotes.clear();emit stateChanged();return;}
         m_status=tr("A new version is available.");
         call(path,iface,"Describe",{m_availableVersion,QVariant::fromValue(quint64(0))},[this](const QDBusMessage&d){
             if(d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty()){setError(d.errorMessage());return;}
@@ -255,7 +255,7 @@ void UpdateBackend::loadJob(){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
             m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
             if(installed==m_jobVersion||(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion)){
-                m_rebootRequired=true;m_progress=100;m_status=tr("Update installed. Restart Tuxphone to finish.");
+                m_rebootRequired=true;m_progress=100;m_status=tr("Update installed. Restart the system to finish.");
                 sendNotification(tr("Restart required"),m_status);
             } else {m_status=tr("The previous update job is no longer active.");}
             m_jobPath.clear();m_busy=false;emit stateChanged();
@@ -302,7 +302,7 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     }m_settings.remove("jobPath");
     if(phase=="Acquire"){m_settings.setValue("jobPhase","Install");startJob("Install");return;}
     m_busy=false;m_settings.remove("jobVersion");m_settings.remove("jobPhase");m_settings.remove("downloadedVersion");m_progress=100;m_rebootRequired=true;
-    m_status=tr("Update installed. Restart Tuxphone to finish.");
+    m_status=tr("Update installed. Restart the system to finish.");
     const QString version=m_settings.value("notifiedRebootVersion").toString();
     if(version!=m_jobVersion){sendNotification(tr("Update installed"),m_status);m_settings.setValue("notifiedRebootVersion",m_jobVersion);}
     emit stateChanged();
@@ -340,7 +340,7 @@ int UpdateBackend::backgroundCheck(){
     if(version.isEmpty())return 0;
     if(!autoDownload()){
         if(m_settings.value("notifiedVersion").toString()!=version){
-            sendNotification(tr("Tuxphone update available"),tr("Version %1 is ready to review. Open Tuxphone Update.").arg(version));
+            sendNotification(tr("System update available"),tr("Version %1 is ready to review. Open Tuxupdate.").arg(version));
             m_settings.setValue("notifiedVersion",version);
         }
         return 0;
@@ -418,11 +418,11 @@ int UpdateBackend::backgroundCheck(){
     m_backgroundLoop=nullptr;
     if(m_backgroundJobStatus!=0){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-        sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxphone Update."));
+        sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
         return 1;
     }
     m_settings.setValue("downloadedVersion",version);
     m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-    sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxphone Update to install it.").arg(version));
+    sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxupdate to install it.").arg(version));
     return 0;
 }

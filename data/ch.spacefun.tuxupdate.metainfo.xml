@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+ <id>ch.spacefun.tuxupdate</id><name>Tuxupdate</name>
+ <summary>System updates</summary>
+ <metadata_license>CC0-1.0</metadata_license><project_license>GPL-3.0-or-later</project_license>
+ <description><p>Review and install signed system updates.</p></description>
+ <launchable type="desktop-id">ch.spacefun.tuxupdate.desktop</launchable>
+ <url type="homepage">https://github.com/LiohMoeller/Tuxupdate</url>
+ <url type="vcs-browser">https://github.com/LiohMoeller/Tuxupdate</url>
+ <provides><binary>tuxupdate</binary></provides>
+ <releases><release version="0.1.0-alpha.1" date="2026-12-15"/></releases>
+ <content_rating type="oars-1.1"/>
+</component>

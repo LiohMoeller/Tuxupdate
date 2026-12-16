@@ -1,3 +1,3 @@
 # Notas da versão
 
-As notas localizadas são mantidas em cada versão do Tuxphone.
+As notas localizadas são mantidas em cada versão do Tuxupdate.
