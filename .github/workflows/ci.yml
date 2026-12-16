@@ -49,7 +49,7 @@ jobs:
 
   publish:
     if: >-
-      github.repository == 'LiohMoeller/Tuxphone-Update' &&
+      github.repository == 'LiohMoeller/Tuxupdate' &&
       github.ref == 'refs/heads/main' &&
       startsWith(github.event.head_commit.message, 'Release v')
     needs: build
