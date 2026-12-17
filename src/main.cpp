@@ -3,6 +3,8 @@
 #include <QGuiApplication>
 #include <QQuickWindow>
 #include <QTimer>
+#include <QVariant>
+#include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QSettings>
@@ -58,7 +60,14 @@ int main(int argc, char *argv[]) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         if (!window) return 2;
         QTimer::singleShot(1500, &app, [&app, window] {
-            app.exit(app.allWindows().contains(window) && window->isVisible() ? 0 : 3);
+            if (!app.allWindows().contains(window) || !window->isVisible()) {
+                app.exit(3);
+                return;
+            }
+            QVariant result;
+            const bool invoked = QMetaObject::invokeMethod(window, "navigationSmokeTest",
+                                                           Q_RETURN_ARG(QVariant, result));
+            app.exit(invoked && result.toBool() ? 0 : 4);
         });
     }
     return app.exec();
