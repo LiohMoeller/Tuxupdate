@@ -5,6 +5,8 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QSettings>
+#include <QVariantMap>
+#include <QStringList>
 #include <QTimer>
 #include <functional>
 class QEventLoop;
@@ -14,6 +16,7 @@ class UpdateBackend final : public QObject {
     Q_PROPERTY(QString availableVersion READ availableVersion NOTIFY stateChanged)
     Q_PROPERTY(QString status READ status NOTIFY stateChanged)
     Q_PROPERTY(int progress READ progress NOTIFY stateChanged)
+    Q_PROPERTY(bool progressKnown READ progressKnown NOTIFY stateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY stateChanged)
     Q_PROPERTY(bool rebootRequired READ rebootRequired NOTIFY stateChanged)
@@ -31,6 +34,7 @@ public:
     QString availableVersion() const { return m_availableVersion; }
     QString status() const { return m_status; }
     int progress() const { return m_progress; }
+    bool progressKnown() const { return !m_jobPath.isEmpty(); }
     bool busy() const { return m_busy; }
     bool updateAvailable() const { return !m_availableVersion.isEmpty(); }
     bool rebootRequired() const { return m_rebootRequired; }
@@ -55,6 +59,7 @@ signals:
 private slots:
     void finishJob(quint64 id, const QDBusObjectPath &path, int status);
     void backgroundJobRemoved(quint64 id, const QDBusObjectPath &path, int status);
+    void observedPropertiesChanged(const QString &interface, const QVariantMap &, const QStringList &);
 private:
     using ReplyHandler = std::function<void(const QDBusMessage&)>;
     void call(const QString&, const QString&, const QString&, const QList<QVariant>&, ReplyHandler);
@@ -63,6 +68,9 @@ private:
     void checkPendingReboot();
     void startJob(const QString&);
     void pollJob();
+    void observeJobs();
+    void syncBackgroundState();
+    QString jobStatus(const QString &type) const;
     void setError(const QString&);
     void sendNotification(const QString&, const QString&);
     bool batterySafe(QString *reason) const;
@@ -77,8 +85,9 @@ private:
     bool protect();
     bool m_submitting=false;
     void releaseSubmission();
-    bool m_pollPending = false;
-    QTimer m_poll;
+    bool m_pollPending = false, m_observePending = false;
+    QTimer m_poll, m_backgroundStatePoll;
+    QString m_seenDownloadedVersion, m_seenBackgroundJobPath;
     QSettings m_settings;
     QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;
     QString m_lastCheck, m_releaseNotes, m_error;

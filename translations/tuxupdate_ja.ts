@@ -38,6 +38,7 @@
   <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>バージョン %1 をダウンロードして検証しました。Tuxupdate を開いてインストールしてください。</translation></message>
 </context>
  <context><name>Main</name>
+  <message><source>%1%</source><translation>%1%</translation></message>
   <message><source>Version %1 is available.</source><translation>バージョン %1 が利用可能です。</translation></message>
   <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
   <message><source>Updates</source><translation>アップデート</translation></message>

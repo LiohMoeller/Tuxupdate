@@ -4,6 +4,7 @@
 #include <QDBusArgument>
 #include <QDBusObjectPath>
 #include <QDBusInterface>
+#include <QDBusServiceWatcher>
 #include <QDBusReply>
 #include <QFile>
 #include <QDir>
@@ -31,6 +32,14 @@ UpdateBackend::UpdateBackend(QObject *p):QObject(p) {
     m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(finishJob(quint64,QDBusObjectPath,int)));
     if (!QCoreApplication::arguments().contains("--background-check")) {
         applyTimerState(); checkPendingReboot(); loadJob();
+        // Observe new jobs without repeatedly waking or keeping sysupdated alive.
+        auto *watcher=new QDBusServiceWatcher(service,m_bus,QDBusServiceWatcher::WatchForRegistration,this);
+        connect(watcher,&QDBusServiceWatcher::serviceRegistered,this,[this](const QString &){observeJobs();});
+        m_bus.connect(service,QString(),"org.freedesktop.DBus.Properties","PropertiesChanged",this,
+                      SLOT(observedPropertiesChanged(QString,QVariantMap,QStringList)));
+        m_backgroundStatePoll.setInterval(2000);
+        connect(&m_backgroundStatePoll,&QTimer::timeout,this,&UpdateBackend::syncBackgroundState);
+        m_backgroundStatePoll.start();
     }
 }
 void UpdateBackend::call(const QString &object,const QString &interface,const QString &method,
@@ -187,7 +196,7 @@ void UpdateBackend::startJob(const QString &method) {
                     if (!protect()) return;
                     m_phase="external-"+type;
                     m_jobPath=object.path();m_progress=int(percent);m_busy=true;
-                    m_status=tr("A system update is already running.");
+                    m_status=jobStatus(type);
                     m_poll.start();emit stateChanged();return;
                 }
             }
@@ -240,19 +249,20 @@ void UpdateBackend::loadJob(){
                 const bool updateJob=type=="acquire"||type=="install"||type=="update";
                 if(updateJob){
                     found=true;m_jobPath=object.path();m_progress=int(percent);
-                    m_phase=ours?m_settings.value("jobPhase").toString():"external-"+type;
-                    if(m_phase!="AutoAcquire")m_phase="external-"+type;
+                    // Observers never take ownership of another process's settings or job.
+                    Q_UNUSED(ours);
+                    m_phase="external-"+type;
+                    m_status=jobStatus(type);
                     break;
                 }
             }
             a.endArray();
         }
         if(found){
-            if(!protect())return;
-            m_busy=true;m_status=tr("An update is still running.");
+            m_busy=true;
             m_poll.start();pollJob();emit stateChanged();return;
         }
-        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();return;}
+        if(savedPath.isEmpty()){m_busy=false;syncBackgroundState();emit stateChanged();refresh();return;}
         // A missing job is not proof of a verified download.
         call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
@@ -264,6 +274,61 @@ void UpdateBackend::loadJob(){
             m_jobPath.clear();m_busy=false;emit stateChanged();
         });
     });
+}
+QString UpdateBackend::jobStatus(const QString &type) const {
+    if(type=="acquire")return tr("Downloading and verifying update…");
+    if(type=="install")return tr("Installing update…");
+    return tr("An update is still running.");
+}
+void UpdateBackend::observedPropertiesChanged(const QString &interface,const QVariantMap &,const QStringList &) {
+    if(interface=="org.freedesktop.sysupdate1.Job")observeJobs();
+}
+void UpdateBackend::observeJobs(){
+    if(m_busy||m_observePending)return;
+    m_observePending=true;
+    auto msg=QDBusMessage::createMethodCall(service,manager,managerIface,"ListJobs");
+    msg.setAutoStartService(false);
+    auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,5000),this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher](){
+        const auto reply=watcher->reply();watcher->deleteLater();m_observePending=false;
+        if(m_busy||reply.signature()!="a(tsuo)")return;
+        const auto jobs=reply.arguments().first().value<QDBusArgument>();
+        jobs.beginArray();
+        while(!jobs.atEnd()){
+            quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+            jobs.beginStructure();jobs>>id>>type>>percent>>object;jobs.endStructure();
+            if(m_busy||(type!="acquire"&&type!="install"&&type!="update"))continue;
+            m_jobPath=object.path();m_phase="external-"+type;
+            m_progress=qBound(0,int(percent),100);m_busy=true;
+            m_status=jobStatus(type);m_error.clear();
+            // The initiating client or the OS owns the sleep guard.
+            // Never make displaying a running job dependent on acquiring another lock.
+            m_poll.start();emit stateChanged();
+        }
+        jobs.endArray();
+    });
+}
+void UpdateBackend::syncBackgroundState(){
+    m_settings.sync();
+    const auto downloaded=m_settings.value("downloadedVersion").toString();
+    const auto candidate=m_settings.value("lastAvailableVersion").toString();
+    const auto last=QDateTime::fromString(m_settings.value("lastCheck").toString(),Qt::ISODate);
+    const auto lastText=last.isValid()?QLocale().toString(last,QLocale::ShortFormat):QString();
+    bool changed=downloaded!=m_seenDownloadedVersion||lastText!=m_lastCheck;
+    m_seenDownloadedVersion=downloaded;m_lastCheck=lastText;
+    if(!m_busy){
+        const auto available=!candidate.isEmpty()&&candidate>m_installedVersion?candidate:QString();
+        if(available!=m_availableVersion){m_availableVersion=available;changed=true;}
+        if(downloadReady()&&!m_rebootRequired&&changed)m_status=tr("Update ready to install");
+        // Tuxupdate backgrounds persist a job path at submission, so detect it even
+        // before the first progress signal. Do not activate sysupdated if it exited.
+        const auto backgroundPath=m_settings.value("jobPath").toString();
+        if(backgroundPath!=m_seenBackgroundJobPath){
+            m_seenBackgroundJobPath=backgroundPath;
+            if(!backgroundPath.isEmpty())observeJobs();
+        }
+    }
+    if(changed)emit stateChanged();
 }
 void UpdateBackend::pollJob(){
     if(m_jobPath.isEmpty()||m_pollPending)return;
@@ -278,7 +343,7 @@ void UpdateBackend::pollJob(){
         while(!a.atEnd()){
             quint64 id;QString type;quint32 percent;QDBusObjectPath object;
             a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
-            if(object.path()==current){found=true;m_progress=int(percent);}
+            if(object.path()==current){found=true;m_progress=qBound(0,int(percent),100);}
         }
         a.endArray();
         if(found)emit stateChanged();
@@ -293,7 +358,7 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     if(phase.startsWith("external-")){
         m_busy=false;m_jobPath.clear();
         m_status=tr("The previous update job is no longer active.");
-        checkPendingReboot();emit stateChanged();return;
+        syncBackgroundState();checkPendingReboot();emit stateChanged();return;
     }
     if(status!=0){m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");setError(tr("Update failed (status %1).").arg(status));return;}
     m_jobPath.clear();

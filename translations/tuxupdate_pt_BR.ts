@@ -38,6 +38,7 @@
   <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>A versão %1 foi baixada e verificada. Abra o Tuxupdate para instalá-la.</translation></message>
 </context>
  <context><name>Main</name>
+  <message><source>%1%</source><translation>%1%</translation></message>
   <message><source>Version %1 is available.</source><translation>A versão %1 está disponível.</translation></message>
   <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
   <message><source>Updates</source><translation>Atualizações</translation></message>
