@@ -49,6 +49,11 @@ jobs:
           cd /tmp
           export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
           timeout 30s dbus-run-session -- /usr/bin/tuxupdate --smoke-test
+      - name: Check progress layout and simulated display cutouts
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qml6-module-qttest qml6-module-org-kde-breeze
+          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=org.kde.breeze
+          timeout 60s dbus-run-session -- /usr/lib/qt6/bin/qmltestrunner -input tests/tst_progress.qml
       - name: Collect artifacts
         run: mkdir -p artifacts && cp ../tuxupdate_*.deb artifacts/
       - uses: actions/upload-artifact@v4

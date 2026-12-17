@@ -1,0 +1,83 @@
+import QtQuick
+import QtTest
+import "../qml"
+
+TestCase {
+    name: "UpdateProgress"
+    when: windowShown
+
+    QtObject {
+        id: updateBackend
+        property bool busy: true
+        property bool rebootRequired: false
+        property bool updateAvailable: true
+        property bool downloadReady: false
+        property int progress: 50
+        property string status: "Downloading"
+        property string installedVersion: "20261216163538"
+        property string availableVersion: "20261217124738"
+        property string lastCheck: "17.12.2026 12:45"
+        property string errorString: ""
+        property string releaseNotes: ""
+        function refresh() {}
+    }
+    Main { id: app; width: 320; height: 480 }
+
+    function test_layout_data() {
+        return [
+            { tag: "compact", w: 320, h: 480 },
+            { tag: "phone", w: 360, h: 800 },
+            { tag: "top cutout", w: 412, h: 915, top: 36 },
+            { tag: "left cutout", w: 844, h: 480, left: 48 },
+            { tag: "right cutout", w: 844, h: 480, right: 48 },
+            { tag: "desktop", w: 1280, h: 720 }
+        ]
+    }
+
+    function test_layout(data) {
+        app.width = data.w
+        app.height = data.h
+        const page = app.pageStack.get(0)
+        // Simulate insets supplied by the compositor at the page boundary.
+        page.leftPadding = page.padding + (data.left || 0)
+        page.rightPadding = page.padding + (data.right || 0)
+        page.topPadding = page.padding + (data.top || 0)
+        updateBackend.releaseNotes = data.tag === "compact" ? "Release notes ".repeat(120) : ""
+        updateBackend.busy = true
+        updateBackend.rebootRequired = false
+        const bar = findChild(page, "updateProgress")
+        const button = findChild(page, "restartButton")
+        verify(waitForRendering(bar))
+        verify(page.padding > 0)
+        tryVerify(() => bar.visible && bar.width > page.width / 2 &&
+            bar.mapToItem(page, 0, 0).x >= page.leftPadding &&
+            bar.mapToItem(page, bar.width, 0).x <= page.width - page.rightPadding &&
+            bar.mapToItem(page, 0, 0).y >= page.topPadding)
+        for (const percent of [0, 1, 50, 99, 100]) {
+            updateBackend.progress = percent
+            compare(bar.position, percent / 100)
+            // Some desktop styles draw the entire control in the background.
+            if (bar.contentItem) {
+                verify(bar.contentItem.x > 0 && bar.contentItem.y > 0)
+                verify(bar.contentItem.x + bar.contentItem.width < bar.width)
+                verify(bar.contentItem.y + bar.contentItem.height < bar.height)
+            }
+        }
+        updateBackend.busy = false
+        updateBackend.updateAvailable = false
+        updateBackend.rebootRequired = true
+        tryVerify(() => button.visible && bar.visible && button.width > 0 &&
+            button.mapToItem(page, 0, 0).x === bar.mapToItem(page, 0, 0).x &&
+            button.width === bar.width)
+        if (updateBackend.releaseNotes.length) {
+            const view = page.flickable
+            tryVerify(() => view.contentHeight > view.height)
+            view.contentY = view.contentHeight - view.height
+            verify(button.mapToItem(view, 0, button.height).y <= view.height)
+            view.contentY = 0
+        }
+        updateBackend.rebootRequired = false
+        verify(!bar.visible)
+        updateBackend.updateAvailable = true
+    }
+}
