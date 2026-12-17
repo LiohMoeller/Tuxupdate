@@ -1,3 +1,10 @@
+tuxupdate (0.1.0~alpha6) unstable; urgency=medium
+
+  * Fix Updates and Settings drawer navigation and page-stack handling.
+  * Add a navigation smoke test for repeated menu switching.
+
+ -- Lioh Moeller <noreply@github.com>  Thu, 17 Dec 2026 14:00:00 +0100
+
 tuxupdate (0.1.0~alpha5) unstable; urgency=medium
 
   * Complete the eight translation catalogs and verify source coverage.
