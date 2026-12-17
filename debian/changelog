@@ -1,3 +1,11 @@
+tuxupdate (0.1.0~alpha7) unstable; urgency=medium
+
+  * Align the download progress bar with the page controls and keep the
+    fill inside the rounded track.
+  * Test narrow screens, simulated display cutouts and long release notes.
+
+ -- Lioh Moeller <noreply@github.com>  Thu, 17 Dec 2026 16:25:00 +0100
+
 tuxupdate (0.1.0~alpha6) unstable; urgency=medium
 
   * Fix Updates and Settings drawer navigation and page-stack handling.
