@@ -37,10 +37,9 @@ void UpdateBackend::call(const QString &object,const QString &interface,const QS
                          const QList<QVariant> &args,ReplyHandler done) {
     auto msg=QDBusMessage::createMethodCall(service,object,interface,method);
     msg.setArguments(args);
-    // Only explicitly confirmed foreground operations may request Polkit authentication.
-    const bool interactive = method=="Acquire" || method=="Install";
-    msg.setInteractiveAuthorizationAllowed(interactive);
-    auto *w=new QDBusPendingCallWatcher(m_bus.asyncCall(msg, interactive ? 120000 : 45000),this);
+    // Never trigger a password prompt; authorization belongs to the OS policy.
+    msg.setInteractiveAuthorizationAllowed(false);
+    auto *w=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,45000),this);
     connect(w,&QDBusPendingCallWatcher::finished,this,[w,done](){auto r=w->reply();w->deleteLater();done(r);});
 }
 void UpdateBackend::loadInstalledVersion() {
@@ -315,10 +314,10 @@ void UpdateBackend::releaseSubmission(){
     if(m_submitting)QDBusConnection::sessionBus().unregisterService("ch.spacefun.Tuxupdate.Submission");
     m_submitting=false;
 }
-void UpdateBackend::setError(const QString&s){if(!m_busy){m_guard.end();releaseSubmission();}m_error=s; if(s.contains("interactive authentication", Qt::CaseInsensitive)){qWarning()<<s;m_error=tr("Authentication is required. Confirm the system authentication request and try again.");}m_status=tr("Update could not be completed.");emit stateChanged();}
+void UpdateBackend::setError(const QString&s){if(!m_busy){m_guard.end();releaseSubmission();}m_error=s; if(s.contains("interactive authentication", Qt::CaseInsensitive)){qWarning()<<s;m_error=tr("The system did not authorize this update. Use a locally signed-in administrator account.");}m_status=tr("Update could not be completed.");emit stateChanged();}
 void UpdateBackend::reboot(){
     if(!m_rebootRequired)return;auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
-    msg.setArguments({true});msg.setInteractiveAuthorizationAllowed(true);m_bus.asyncCall(msg);
+    msg.setArguments({true});msg.setInteractiveAuthorizationAllowed(false);m_bus.asyncCall(msg);
 }
 void UpdateBackend::backgroundJobRemoved(quint64,const QDBusObjectPath &jobPath,int status){
     if(!m_backgroundLoop||jobPath.path()!=m_backgroundJobPath)return;

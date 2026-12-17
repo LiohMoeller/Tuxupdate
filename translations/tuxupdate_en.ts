@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="en">
  <context><name>UpdateBackend</name>
-  <message><source>Authentication is required. Confirm the system authentication request and try again.</source><translation>Authentication is required. Confirm the system authentication request and try again.</translation></message>
+  <message><source>The system did not authorize this update. Use a locally signed-in administrator account.</source><translation>The system did not authorize this update. Use a locally signed-in administrator account.</translation></message>
   <message><source>Restart required</source><translation>Restart required</translation></message>
   <message><source>The update is installed. Restart the system to use the new version.</source><translation>The update is installed. Restart the system to use the new version.</translation></message>
   <message><source>Could not start update.</source><translation>Could not start update.</translation></message>
