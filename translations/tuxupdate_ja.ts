@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="ja">
  <context><name>UpdateBackend</name>
+  <message><source>Authentication is required. Confirm the system authentication request and try again.</source><translation>認証が必要です。システムの認証要求を承認して、もう一度お試しください。</translation></message>
   <message><source>Restart required</source><translation>再起動が必要です</translation></message>
   <message><source>The update is installed. Restart the system to use the new version.</source><translation>アップデートがインストールされました。新しいバージョンを使用するにはシステムを再起動してください。</translation></message>
   <message><source>Could not start update.</source><translation>アップデートを開始できませんでした。</translation></message>
@@ -37,6 +38,7 @@
   <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>バージョン %1 をダウンロードして検証しました。Tuxupdate を開いてインストールしてください。</translation></message>
 </context>
  <context><name>Main</name>
+  <message><source>Version %1 is available.</source><translation>バージョン %1 が利用可能です。</translation></message>
   <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
   <message><source>Updates</source><translation>アップデート</translation></message>
   <message><source>Settings</source><translation>設定</translation></message>

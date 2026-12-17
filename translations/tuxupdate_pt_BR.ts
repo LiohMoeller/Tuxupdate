@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="pt_BR">
  <context><name>UpdateBackend</name>
+  <message><source>Authentication is required. Confirm the system authentication request and try again.</source><translation>É necessário autenticar-se. Confirme a solicitação de autenticação do sistema e tente novamente.</translation></message>
   <message><source>Restart required</source><translation>Reinicialização necessária</translation></message>
   <message><source>The update is installed. Restart the system to use the new version.</source><translation>A atualização foi instalada. Reinicie o sistema para usar a nova versão.</translation></message>
   <message><source>Could not start update.</source><translation>Não foi possível iniciar a atualização.</translation></message>
@@ -37,6 +38,7 @@
   <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>A versão %1 foi baixada e verificada. Abra o Tuxupdate para instalá-la.</translation></message>
 </context>
  <context><name>Main</name>
+  <message><source>Version %1 is available.</source><translation>A versão %1 está disponível.</translation></message>
   <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
   <message><source>Updates</source><translation>Atualizações</translation></message>
   <message><source>Settings</source><translation>Configurações</translation></message>
