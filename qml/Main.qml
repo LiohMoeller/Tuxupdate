@@ -33,20 +33,20 @@ Kirigami.ApplicationWindow {
                     Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
                     Kirigami.Icon { source: updateBackend.rebootRequired ? "system-reboot" : "system-software-update"; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 84; Layout.preferredHeight: 84 }
                     Label {
-                        text: updateBackend.rebootRequired ? qsTr("Update installed") : updateBackend.updateAvailable ? qsTr("An update is available") : updateBackend.busy ? updateBackend.status : qsTr("Your system is up to date")
+                        text: updateBackend.rebootRequired ? qsTr("Update installed") : updateBackend.busy ? updateBackend.status : updateBackend.updateAvailable ? qsTr("An update is available") : qsTr("Your system is up to date")
                         font.pixelSize: Kirigami.Theme.defaultFont.pixelSize*1.3; font.weight: Font.DemiBold
                         wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true
                     }
                     Label { text: qsTr("Installed version: %1").arg(updateBackend.installedVersion); color: Kirigami.Theme.disabledTextColor; Layout.alignment: Qt.AlignHCenter }
-                    Label { visible: updateBackend.updateAvailable; text: qsTr("Available version: %1").arg(updateBackend.availableVersion); Layout.alignment: Qt.AlignHCenter }
                     Label { visible: updateBackend.downloadReady; text: qsTranslate("UpdateBackend", "Update downloaded and verified — ready to install"); color: Kirigami.Theme.positiveTextColor; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
-                    ProgressBar { visible: updateBackend.busy||updateBackend.rebootRequired; Layout.fillWidth: true; from: 0; to: 100; value: updateBackend.progress }
-                    Label { visible: updateBackend.busy; text: updateBackend.status; wrapMode: Text.Wrap; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
+                    ProgressBar { visible: updateBackend.busy||updateBackend.rebootRequired; Layout.fillWidth: true; from: 0; to: 100; value: updateBackend.rebootRequired ? 100 : updateBackend.progress; indeterminate: updateBackend.busy && !updateBackend.progressKnown }
+                    Label { visible: updateBackend.busy && updateBackend.progressKnown; text: qsTr("%1%").arg(updateBackend.progress); Layout.alignment: Qt.AlignHCenter }
                     Label { visible: !!updateBackend.errorString; text: updateBackend.errorString; color: Kirigami.Theme.negativeTextColor; wrapMode: Text.Wrap; Layout.fillWidth: true }
                     Label { visible: !!updateBackend.releaseNotes; text: updateBackend.releaseNotes; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                    Button { visible: updateBackend.updateAvailable&&!updateBackend.busy; text: updateBackend.downloadReady ? qsTranslate("UpdateBackend", "Install update") : qsTr("Download and install"); icon.name: updateBackend.downloadReady ? "system-software-update" : "download"; Layout.fillWidth: true; onClicked: confirmDialog.open() }
                     Button { visible: updateBackend.rebootRequired; text: qsTr("Restart now"); icon.name: "system-reboot"; Layout.fillWidth: true; onClicked: rebootDialog.open() }
                     Button { visible: !updateBackend.busy&&!updateBackend.rebootRequired; text: qsTr("Check for updates"); icon.name: "view-refresh"; Layout.fillWidth: true; onClicked: updateBackend.refresh() }
+                    Label { visible: updateBackend.updateAvailable && !updateBackend.rebootRequired; text: qsTr("Version %1 is available.").arg(updateBackend.availableVersion); wrapMode: Text.Wrap; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
+                    Button { visible: updateBackend.updateAvailable&&!updateBackend.busy&&!updateBackend.rebootRequired; text: updateBackend.downloadReady ? qsTranslate("UpdateBackend", "Install update") : qsTr("Download and install"); icon.name: updateBackend.downloadReady ? "system-software-update" : "download"; Layout.fillWidth: true; onClicked: confirmDialog.open() }
                     Label { text: updateBackend.lastCheck.length?qsTr("Last checked: %1").arg(updateBackend.lastCheck):""; color: Kirigami.Theme.disabledTextColor; Layout.alignment: Qt.AlignHCenter }
                     Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
                 }
@@ -81,6 +81,7 @@ Kirigami.ApplicationWindow {
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
                     color: Kirigami.Theme.disabledTextColor
                 }
                 Kirigami.Separator { Layout.fillWidth: true }

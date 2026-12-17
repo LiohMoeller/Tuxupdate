@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="it">
  <context><name>UpdateBackend</name>
+  <message><source>The system did not authorize this update. Use a locally signed-in administrator account.</source><translation>Il sistema non ha autorizzato questo aggiornamento. Usa un account amministratore con accesso locale.</translation></message>
   <message><source>Restart required</source><translation>Riavvio necessario</translation></message>
   <message><source>The update is installed. Restart the system to use the new version.</source><translation>L’aggiornamento è installato. Riavvia il sistema per usare la nuova versione.</translation></message>
   <message><source>Could not start update.</source><translation>Impossibile avviare l’aggiornamento.</translation></message>
@@ -37,6 +38,8 @@
   <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>La versione %1 è stata scaricata e verificata. Apri Tuxupdate per installarla.</translation></message>
 </context>
  <context><name>Main</name>
+  <message><source>%1%</source><translation>%1%</translation></message>
+  <message><source>Version %1 is available.</source><translation>La versione %1 è disponibile.</translation></message>
   <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
   <message><source>Updates</source><translation>Aggiornamenti</translation></message>
   <message><source>Settings</source><translation>Impostazioni</translation></message>

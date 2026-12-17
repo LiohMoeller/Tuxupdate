@@ -4,6 +4,7 @@
 #include <QDBusArgument>
 #include <QDBusObjectPath>
 #include <QDBusInterface>
+#include <QDBusServiceWatcher>
 #include <QDBusReply>
 #include <QFile>
 #include <QDir>
@@ -31,13 +32,23 @@ UpdateBackend::UpdateBackend(QObject *p):QObject(p) {
     m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(finishJob(quint64,QDBusObjectPath,int)));
     if (!QCoreApplication::arguments().contains("--background-check")) {
         applyTimerState(); checkPendingReboot(); loadJob();
+        // Observe new jobs without repeatedly waking or keeping sysupdated alive.
+        auto *watcher=new QDBusServiceWatcher(service,m_bus,QDBusServiceWatcher::WatchForRegistration,this);
+        connect(watcher,&QDBusServiceWatcher::serviceRegistered,this,[this](const QString &){observeJobs();});
+        m_bus.connect(service,QString(),"org.freedesktop.DBus.Properties","PropertiesChanged",this,
+                      SLOT(observedPropertiesChanged(QString,QVariantMap,QStringList)));
+        m_backgroundStatePoll.setInterval(2000);
+        connect(&m_backgroundStatePoll,&QTimer::timeout,this,&UpdateBackend::syncBackgroundState);
+        m_backgroundStatePoll.start();
     }
 }
 void UpdateBackend::call(const QString &object,const QString &interface,const QString &method,
                          const QList<QVariant> &args,ReplyHandler done) {
     auto msg=QDBusMessage::createMethodCall(service,object,interface,method);
     msg.setArguments(args);
-    auto *w=new QDBusPendingCallWatcher(m_bus.asyncCall(msg),this);
+    // Never trigger a password prompt; authorization belongs to the OS policy.
+    msg.setInteractiveAuthorizationAllowed(false);
+    auto *w=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,45000),this);
     connect(w,&QDBusPendingCallWatcher::finished,this,[w,done](){auto r=w->reply();w->deleteLater();done(r);});
 }
 void UpdateBackend::loadInstalledVersion() {
@@ -142,6 +153,7 @@ void UpdateBackend::refresh() {
         const auto now=QDateTime::currentDateTime();
         m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
         m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
+        m_settings.setValue("lastAvailableVersion",m_availableVersion);
         if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");m_releaseNotes.clear();emit stateChanged();return;}
         m_status=tr("A new version is available.");
         call(path,iface,"Describe",{m_availableVersion,QVariant::fromValue(quint64(0))},[this](const QDBusMessage&d){
@@ -184,7 +196,7 @@ void UpdateBackend::startJob(const QString &method) {
                     if (!protect()) return;
                     m_phase="external-"+type;
                     m_jobPath=object.path();m_progress=int(percent);m_busy=true;
-                    m_status=tr("A system update is already running.");
+                    m_status=jobStatus(type);
                     m_poll.start();emit stateChanged();return;
                 }
             }
@@ -237,19 +249,20 @@ void UpdateBackend::loadJob(){
                 const bool updateJob=type=="acquire"||type=="install"||type=="update";
                 if(updateJob){
                     found=true;m_jobPath=object.path();m_progress=int(percent);
-                    m_phase=ours?m_settings.value("jobPhase").toString():"external-"+type;
-                    if(m_phase!="AutoAcquire")m_phase="external-"+type;
+                    // Observers never take ownership of another process's settings or job.
+                    Q_UNUSED(ours);
+                    m_phase="external-"+type;
+                    m_status=jobStatus(type);
                     break;
                 }
             }
             a.endArray();
         }
         if(found){
-            if(!protect())return;
-            m_busy=true;m_status=tr("An update is still running.");
+            m_busy=true;
             m_poll.start();pollJob();emit stateChanged();return;
         }
-        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();return;}
+        if(savedPath.isEmpty()){m_busy=false;syncBackgroundState();emit stateChanged();refresh();return;}
         // A missing job is not proof of a verified download.
         call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
@@ -261,6 +274,61 @@ void UpdateBackend::loadJob(){
             m_jobPath.clear();m_busy=false;emit stateChanged();
         });
     });
+}
+QString UpdateBackend::jobStatus(const QString &type) const {
+    if(type=="acquire")return tr("Downloading and verifying update…");
+    if(type=="install")return tr("Installing update…");
+    return tr("An update is still running.");
+}
+void UpdateBackend::observedPropertiesChanged(const QString &interface,const QVariantMap &,const QStringList &) {
+    if(interface=="org.freedesktop.sysupdate1.Job")observeJobs();
+}
+void UpdateBackend::observeJobs(){
+    if(m_busy||m_observePending)return;
+    m_observePending=true;
+    auto msg=QDBusMessage::createMethodCall(service,manager,managerIface,"ListJobs");
+    msg.setAutoStartService(false);
+    auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,5000),this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher](){
+        const auto reply=watcher->reply();watcher->deleteLater();m_observePending=false;
+        if(m_busy||reply.signature()!="a(tsuo)")return;
+        const auto jobs=reply.arguments().first().value<QDBusArgument>();
+        jobs.beginArray();
+        while(!jobs.atEnd()){
+            quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+            jobs.beginStructure();jobs>>id>>type>>percent>>object;jobs.endStructure();
+            if(m_busy||(type!="acquire"&&type!="install"&&type!="update"))continue;
+            m_jobPath=object.path();m_phase="external-"+type;
+            m_progress=qBound(0,int(percent),100);m_busy=true;
+            m_status=jobStatus(type);m_error.clear();
+            // The initiating client or the OS owns the sleep guard.
+            // Never make displaying a running job dependent on acquiring another lock.
+            m_poll.start();emit stateChanged();
+        }
+        jobs.endArray();
+    });
+}
+void UpdateBackend::syncBackgroundState(){
+    m_settings.sync();
+    const auto downloaded=m_settings.value("downloadedVersion").toString();
+    const auto candidate=m_settings.value("lastAvailableVersion").toString();
+    const auto last=QDateTime::fromString(m_settings.value("lastCheck").toString(),Qt::ISODate);
+    const auto lastText=last.isValid()?QLocale().toString(last,QLocale::ShortFormat):QString();
+    bool changed=downloaded!=m_seenDownloadedVersion||lastText!=m_lastCheck;
+    m_seenDownloadedVersion=downloaded;m_lastCheck=lastText;
+    if(!m_busy){
+        const auto available=!candidate.isEmpty()&&candidate>m_installedVersion?candidate:QString();
+        if(available!=m_availableVersion){m_availableVersion=available;changed=true;}
+        if(downloadReady()&&!m_rebootRequired&&changed)m_status=tr("Update ready to install");
+        // Tuxupdate backgrounds persist a job path at submission, so detect it even
+        // before the first progress signal. Do not activate sysupdated if it exited.
+        const auto backgroundPath=m_settings.value("jobPath").toString();
+        if(backgroundPath!=m_seenBackgroundJobPath){
+            m_seenBackgroundJobPath=backgroundPath;
+            if(!backgroundPath.isEmpty())observeJobs();
+        }
+    }
+    if(changed)emit stateChanged();
 }
 void UpdateBackend::pollJob(){
     if(m_jobPath.isEmpty()||m_pollPending)return;
@@ -275,7 +343,7 @@ void UpdateBackend::pollJob(){
         while(!a.atEnd()){
             quint64 id;QString type;quint32 percent;QDBusObjectPath object;
             a.beginStructure();a>>id>>type>>percent>>object;a.endStructure();
-            if(object.path()==current){found=true;m_progress=int(percent);}
+            if(object.path()==current){found=true;m_progress=qBound(0,int(percent),100);}
         }
         a.endArray();
         if(found)emit stateChanged();
@@ -290,7 +358,7 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     if(phase.startsWith("external-")){
         m_busy=false;m_jobPath.clear();
         m_status=tr("The previous update job is no longer active.");
-        checkPendingReboot();emit stateChanged();return;
+        syncBackgroundState();checkPendingReboot();emit stateChanged();return;
     }
     if(status!=0){m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");setError(tr("Update failed (status %1).").arg(status));return;}
     m_jobPath.clear();
@@ -311,10 +379,10 @@ void UpdateBackend::releaseSubmission(){
     if(m_submitting)QDBusConnection::sessionBus().unregisterService("ch.spacefun.Tuxupdate.Submission");
     m_submitting=false;
 }
-void UpdateBackend::setError(const QString&s){if(!m_busy){m_guard.end();releaseSubmission();}m_error=s;m_status=tr("Update could not be completed.");emit stateChanged();}
+void UpdateBackend::setError(const QString&s){if(!m_busy){m_guard.end();releaseSubmission();}m_error=s; if(s.contains("interactive authentication", Qt::CaseInsensitive)){qWarning()<<s;m_error=tr("The system did not authorize this update. Use a locally signed-in administrator account.");}m_status=tr("Update could not be completed.");emit stateChanged();}
 void UpdateBackend::reboot(){
     if(!m_rebootRequired)return;auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
-    msg.setArguments({true});m_bus.asyncCall(msg);
+    msg.setArguments({true});msg.setInteractiveAuthorizationAllowed(false);m_bus.asyncCall(msg);
 }
 void UpdateBackend::backgroundJobRemoved(quint64,const QDBusObjectPath &jobPath,int status){
     if(!m_backgroundLoop||jobPath.path()!=m_backgroundJobPath)return;
@@ -387,12 +455,19 @@ int UpdateBackend::backgroundCheck(){
     }
     m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
     auto acquire=QDBusMessage::createMethodCall(service,path,iface,"Acquire");
-    acquire.setArguments({version,QVariant::fromValue(quint64(0))});
+    // systemd authorizes automatic acquisition of the latest version separately from
+    // explicitly selecting a potentially older version. Never request interactive auth here.
+    acquire.setArguments({QString(),QVariant::fromValue(quint64(0))});
     const auto started=m_bus.call(acquire,QDBus::Block,30000);
-    if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3)return 1;
+    if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3){
+        qWarning()<<started.errorName()<<started.errorMessage();
+        sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
+        return 1;
+    }
+    const QString acquiredVersion=started.arguments().at(0).toString();
     m_backgroundJobPath=started.arguments().at(2).value<QDBusObjectPath>().path();
     m_settings.setValue("jobPath",m_backgroundJobPath);
-    m_settings.setValue("jobVersion",version);
+    m_settings.setValue("jobVersion",acquiredVersion);
     m_settings.setValue("jobPhase","AutoAcquire");
     m_settings.sync();
     m_backgroundJobStatus=-1;
@@ -416,13 +491,16 @@ int UpdateBackend::backgroundCheck(){
     loop.exec();
     m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
     m_backgroundLoop=nullptr;
-    if(m_backgroundJobStatus!=0){
+    if(m_backgroundJobStatus!=0||acquiredVersion.isEmpty()){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
         sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
         return 1;
     }
-    m_settings.setValue("downloadedVersion",version);
+    // The channel may have advanced since CheckNew. Record only the version actually
+    // acquired and verified by sysupdated, never the earlier cached candidate.
+    m_settings.setValue("downloadedVersion",acquiredVersion);
+    m_settings.setValue("lastAvailableVersion",acquiredVersion);
     m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-    sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxupdate to install it.").arg(version));
+    sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxupdate to install it.").arg(acquiredVersion));
     return 0;
 }
