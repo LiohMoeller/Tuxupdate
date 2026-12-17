@@ -8,6 +8,8 @@ Kirigami.ApplicationWindow {
     title: qsTr("Tuxupdate")
     minimumWidth: 320; minimumHeight: 480
     pageStack.initialPage: mainPage
+    pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.Titles
+    pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
 
     // PageRow.pop() expects a page instance, not the Component factory.
     function showUpdates() {
@@ -50,7 +52,7 @@ Kirigami.ApplicationWindow {
     globalDrawer: Kirigami.GlobalDrawer {
         title: qsTr("Tuxupdate")
         actions: [
-            Kirigami.Action { text: qsTr("Updates"); icon.name: "system-software-update"; onTriggered: root.showUpdates() },
+            Kirigami.Action { text: qsTr("System update"); icon.name: "system-software-update"; onTriggered: root.showUpdates() },
             Kirigami.Action { text: qsTr("Settings"); icon.name: "settings-configure"; onTriggered: root.showSettings() }
         ]
     }
@@ -90,10 +92,24 @@ Kirigami.ApplicationWindow {
                 Label { visible: !!updateBackend.releaseNotes; text: updateBackend.releaseNotes; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Button { visible: updateBackend.updateAvailable&&!updateBackend.busy; text: updateBackend.downloadReady ? qsTranslate("UpdateBackend", "Install update") : qsTr("Download and install"); icon.name: updateBackend.downloadReady ? "system-software-update" : "download"; Layout.fillWidth: true; onClicked: confirmDialog.open() }
                 Button { objectName: "restartButton"; visible: updateBackend.rebootRequired; text: qsTr("Restart now"); icon.name: "system-reboot"; Layout.fillWidth: true; onClicked: rebootDialog.open() }
-                Button { visible: !updateBackend.busy&&!updateBackend.rebootRequired; text: qsTr("Check for updates"); icon.name: "view-refresh"; Layout.fillWidth: true; onClicked: updateBackend.refresh() }
+                Button { objectName: "checkButton"; visible: !updateBackend.busy&&!updateBackend.rebootRequired; text: qsTr("Check for updates"); icon.name: "view-refresh"; Layout.fillWidth: true; onClicked: updateBackend.refresh() }
                 Label { text: updateBackend.lastCheck.length?qsTr("Last checked: %1").arg(updateBackend.lastCheck):""; color: Kirigami.Theme.disabledTextColor; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
                 Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
             }
+        }
+    }
+    // Keep the native switch and let long translations wrap beside its indicator.
+    component SettingsSwitch: Switch {
+        id: toggle
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        contentItem: Label {
+            text: toggle.text
+            font: toggle.font
+            leftPadding: toggle.mirrored ? 0 : toggle.implicitIndicatorWidth + toggle.spacing
+            rightPadding: toggle.mirrored ? toggle.implicitIndicatorWidth + toggle.spacing : 0
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.Wrap
         }
     }
     Component {
@@ -101,35 +117,58 @@ Kirigami.ApplicationWindow {
         Kirigami.ScrollablePage {
             objectName: "settingsPage"
             title: qsTr("Settings")
-
             horizontalScrollBarPolicy: ScrollBar.AlwaysOff
 
-            Flickable {
-                id: settingsScroll
-                contentWidth: width
-                contentHeight: settingsScrollContent.implicitHeight + Kirigami.Units.largeSpacing
-
+            ColumnLayout {
+                objectName: "settingsContent"
+                spacing: Kirigami.Units.largeSpacing
+                SettingsSwitch {
+                    text: qsTr("Check for updates automatically")
+                    checked: updateBackend.autoCheck
+                    onToggled: updateBackend.setAutoCheck(checked)
+                }
+                SettingsSwitch {
+                    text: qsTranslate("UpdateBackend", "Download updates automatically")
+                    checked: updateBackend.autoDownload
+                    enabled: updateBackend.autoCheck
+                    onToggled: updateBackend.setAutoDownload(checked)
+                }
+                Label {
+                    text: qsTranslate("UpdateBackend", "Download network")
+                    visible: updateBackend.autoCheck && updateBackend.autoDownload
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
                 ColumnLayout {
-                    id: settingsScrollContent
-                    width: settingsScroll.width
-                    spacing: Kirigami.Units.largeSpacing
-                    Switch { text: qsTr("Check for updates automatically"); checked: updateBackend.autoCheck; onToggled: updateBackend.setAutoCheck(checked) }
-                    Switch { text: qsTranslate("UpdateBackend", "Download updates automatically"); checked: updateBackend.autoDownload; enabled: updateBackend.autoCheck; onToggled: updateBackend.setAutoDownload(checked) }
-                    Label { text: qsTranslate("UpdateBackend", "Download network"); visible: updateBackend.autoCheck && updateBackend.autoDownload; color: Kirigami.Theme.textColor; font.weight: Font.DemiBold }
-                    ColumnLayout { visible: updateBackend.autoCheck && updateBackend.autoDownload
+                    visible: updateBackend.autoCheck && updateBackend.autoDownload
+                    Layout.fillWidth: true
                     spacing: Kirigami.Units.smallSpacing
-                        RadioButton { text: qsTranslate("UpdateBackend", "Wi-Fi only"); checked: !updateBackend.downloadOnMobile; onToggled: if (checked) updateBackend.setDownloadOnMobile(false) }
-                        RadioButton { text: qsTranslate("UpdateBackend", "Wi-Fi and mobile data"); checked: updateBackend.downloadOnMobile; onToggled: if (checked) updateBackend.setDownloadOnMobile(true) }
-                    }
-                    Label {
-                        text: qsTranslate("UpdateBackend", "The download runs in the background. Installation and restart always require your confirmation.")
-                        wrapMode: Text.Wrap
+                    RadioButton {
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        color: Kirigami.Theme.disabledTextColor
+                        text: qsTranslate("UpdateBackend", "Wi-Fi only")
+                        checked: !updateBackend.downloadOnMobile
+                        onToggled: if (checked) updateBackend.setDownloadOnMobile(false)
                     }
-                    Kirigami.Separator { Layout.fillWidth: true }
-                    Switch { text: qsTr("Update notifications"); checked: updateBackend.notificationsEnabled; onToggled: updateBackend.setNotificationsEnabled(checked) }
+                    RadioButton {
+                        Layout.fillWidth: true
+                        text: qsTranslate("UpdateBackend", "Wi-Fi and mobile data")
+                        checked: updateBackend.downloadOnMobile
+                        onToggled: if (checked) updateBackend.setDownloadOnMobile(true)
+                    }
+                }
+                Label {
+                    text: qsTranslate("UpdateBackend", "The download runs in the background. Installation and restart always require your confirmation.")
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    color: Kirigami.Theme.disabledTextColor
+                }
+                Kirigami.Separator { Layout.fillWidth: true }
+                SettingsSwitch {
+                    text: qsTr("Update notifications")
+                    checked: updateBackend.notificationsEnabled
+                    onToggled: updateBackend.setNotificationsEnabled(checked)
                 }
             }
         }

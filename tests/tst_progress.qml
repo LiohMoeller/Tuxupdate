@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import org.kde.kirigami as Kirigami
 import "../qml"
 
 TestCase {
@@ -19,6 +20,10 @@ TestCase {
         property string lastCheck: "17.12.2026 12:45"
         property string errorString: ""
         property string releaseNotes: ""
+        property bool autoCheck: true
+        property bool autoDownload: true
+        property bool downloadOnMobile: false
+        property bool notificationsEnabled: true
         function refresh() {}
     }
     Main { id: app; width: 320; height: 480 }
@@ -78,6 +83,38 @@ TestCase {
         }
         updateBackend.rebootRequired = false
         verify(!bar.visible)
+        const check = findChild(page, "checkButton")
+        tryVerify(() => check.visible && check.width === button.width &&
+            check.mapToItem(page, 0, 0).x >= page.leftPadding)
         updateBackend.updateAvailable = true
+    }
+
+    function test_settings_data() {
+        return test_layout_data()
+    }
+
+    function test_settings(data) {
+        app.width = data.w
+        app.height = data.h
+        compare(app.globalDrawer.actions[0].text, qsTranslate("Main", "System update"))
+        app.globalDrawer.actions[1].trigger()
+        const page = app.pageStack.get(1)
+        verify(app.pageStack.globalToolBar.actualStyle !== Kirigami.ApplicationHeaderStyle.Breadcrumb)
+        compare(app.pageStack.currentItem.title, qsTranslate("Main", "Settings"))
+        page.leftPadding = page.padding + (data.left || 0)
+        page.rightPadding = page.padding + (data.right || 0)
+        page.topPadding = page.padding + (data.top || 0)
+        const column = findChild(page, "settingsContent")
+        verify(waitForRendering(column))
+        tryVerify(() => column.width > 0 &&
+            column.mapToItem(page, 0, 0).x >= page.leftPadding &&
+            column.mapToItem(page, column.width, 0).x <= page.width - page.rightPadding &&
+            column.mapToItem(page, 0, 0).y >= page.topPadding)
+        for (const child of column.visibleChildren) {
+            verify(child.x >= 0 && child.x + child.width <= column.width)
+        }
+        compare(app.pageStack.columnView.columnResizeMode, Kirigami.ColumnView.SingleColumn)
+        app.globalDrawer.actions[0].trigger()
+        compare(app.pageStack.currentItem.title, qsTranslate("Main", "System update"))
     }
 }
