@@ -39,3 +39,5 @@ This repository is under active development. A successful compile is not a hardw
 - [Tuxphone Installer](https://github.com/LiohMoeller/Tuxphone-Installer)
 - [Tuxphone website](https://tuxphone.spacefun.ch/)
 - [Spacefun Community](https://spacefun.ch/community)
+
+<!-- CI: validate the consolidated eight-language retry and recovery catalogs at the latest main revision. -->
