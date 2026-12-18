@@ -83,5 +83,5 @@ private:
     QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;
     QString m_lastCheck, m_releaseNotes, m_error;
     int m_progress = 0;
-    bool m_busy = false, m_rebootRequired = false;
+    bool m_busy = false, m_rebootRequired = false, m_recoveryAttempted = false;
 };
