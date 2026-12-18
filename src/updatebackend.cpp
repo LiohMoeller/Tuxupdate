@@ -156,6 +156,7 @@ void UpdateBackend::refresh() {
 void UpdateBackend::installUpdate(){
     if(m_busy||m_availableVersion.isEmpty())return;
     QString reason;if(!batterySafe(&reason)){setError(reason);return;}
+    m_recoveryAttempted=false;
     m_jobVersion=m_availableVersion;
     if(downloadReady()){startJob("Install");return;}
     startJob("Acquire");
@@ -286,6 +287,28 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     if(object.path()!=m_jobPath||m_backgroundLoop)return;
     m_poll.stop();
     const auto phase=m_phase;
+    if(status!=0&&phase=="Install"&&!m_recoveryAttempted){
+        // A failed installation may leave a partially installed sysupdate target.
+        // Vacuum once through the native systemd-sysupdated API, then retry the
+        // same version. The current booted version is never changed by Vacuum.
+        m_recoveryAttempted=true;
+        m_guard.end();
+        m_status=tr("Cleaning up incomplete update…");
+        emit stateChanged();
+        call(path,iface,"Vacuum",{},[this](const QDBusMessage &reply){
+            if(reply.type()==QDBusMessage::ErrorMessage){
+                m_busy=false;m_jobPath.clear();
+                m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+                setError(tr("Could not clean up incomplete update: %1").arg(reply.errorMessage()));
+                return;
+            }
+            m_jobPath.clear();
+            m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+            m_progress=0;
+            startJob("Install");
+        });
+        return;
+    }
     if(status!=0||phase!="Acquire"){m_guard.end();releaseSubmission();}
     if(phase.startsWith("external-")){
         m_busy=false;m_jobPath.clear();
