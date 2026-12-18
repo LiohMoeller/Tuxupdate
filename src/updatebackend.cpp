@@ -382,6 +382,9 @@ void UpdateBackend::backgroundJobRemoved(quint64,const QDBusObjectPath &jobPath,
 }
 int UpdateBackend::backgroundCheck(){
     if(!autoCheck())return 0;
+    if(m_settings.value("retryPending").toBool()&&!autoRetry()){
+        m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
+    }
     const auto last=QDateTime::fromString(m_settings.value("lastCheck").toString(),Qt::ISODate);
     QString version;
     if(last.isValid()&&last.secsTo(QDateTime::currentDateTime())<20*60*60){
@@ -477,11 +480,25 @@ int UpdateBackend::backgroundCheck(){
     m_backgroundLoop=nullptr;
     if(m_backgroundJobStatus!=0){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        if(autoRetry()){
+            const bool wasRetry=m_settings.value("retryPending").toBool();
+            const int retriesDone=m_settings.value("retryCount",0).toInt()+(wasRetry?1:0);
+            if(retriesDone<3){
+                m_settings.setValue("retryPending",true);
+                m_settings.setValue("retryCount",retriesDone);
+                m_settings.sync();
+                applyRetryTimer(true);
+                sendNotification(tr("Download interrupted"),tr("The download failed. Tuxupdate will retry automatically when the permitted network is available."));
+                return 1;
+            }
+        }
+        m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
         sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
         return 1;
     }
     m_settings.setValue("downloadedVersion",version);
     m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+    m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
     sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxupdate to install it.").arg(version));
     return 0;
 }
