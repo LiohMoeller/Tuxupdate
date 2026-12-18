@@ -1,3 +1,9 @@
+tuxupdate (0.1.0~alpha11) unstable; urgency=medium
+
+  * Wait for active sysupdate jobs before offering a reboot.
+
+ -- Lioh Moeller <noreply@github.com>  Fri, 18 Dec 2026 20:30:00 +0100
+
 tuxupdate (0.1.0~alpha10) unstable; urgency=medium
 
   * Add opt-in background download retries with a user-scoped systemd timer.
