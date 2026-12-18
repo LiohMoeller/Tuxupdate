@@ -117,10 +117,14 @@ void UpdateBackend::setAutoRetry(bool enabled){
     emit stateChanged();
 }
 void UpdateBackend::applyRetryTimer(bool enabled){
+    auto bus=QDBusConnection::sessionBus();
+    auto reload=QDBusMessage::createMethodCall("org.freedesktop.systemd1","/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager","Reload");
+    bus.call(reload,QDBus::Block,5000);
     auto msg=QDBusMessage::createMethodCall("org.freedesktop.systemd1","/org/freedesktop/systemd1",
         "org.freedesktop.systemd1.Manager",enabled?"StartUnit":"StopUnit");
     msg.setArguments({"tuxupdate-retry.timer","replace"});
-    QDBusConnection::sessionBus().asyncCall(msg);
+    bus.asyncCall(msg);
 }
 bool UpdateBackend::networkAllowsAutomaticDownload() const {
     const auto bus=QDBusConnection::systemBus();
