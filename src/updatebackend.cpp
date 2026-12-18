@@ -91,12 +91,13 @@ void UpdateBackend::applyTimerState(){
 }
 void UpdateBackend::setAutoCheck(bool enabled){
     m_settings.setValue("autoCheck",enabled);
-    if(!enabled)m_settings.setValue("autoDownload",false);
+    if(!enabled){m_settings.setValue("autoDownload",false);m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);}
     applyTimerState();emit stateChanged();
 }
 void UpdateBackend::setAutoDownload(bool enabled){
     const bool active=autoCheck()&&enabled;
     m_settings.setValue("autoDownload",active);
+    if(!active){m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);}
     if(active){
         m_settings.remove("lastCheck");
         QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--background-check"});
@@ -105,6 +106,21 @@ void UpdateBackend::setAutoDownload(bool enabled){
 }
 void UpdateBackend::setDownloadOnMobile(bool enabled){
     m_settings.setValue("downloadOnMobile",enabled);emit stateChanged();
+}
+void UpdateBackend::setAutoRetry(bool enabled){
+    m_settings.setValue("autoRetry",enabled);
+    if(!enabled){
+        m_settings.remove("retryPending");
+        m_settings.remove("retryCount");
+        applyRetryTimer(false);
+    }
+    emit stateChanged();
+}
+void UpdateBackend::applyRetryTimer(bool enabled){
+    auto msg=QDBusMessage::createMethodCall("org.freedesktop.systemd1","/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",enabled?"StartUnit":"StopUnit");
+    msg.setArguments({"tuxupdate-retry.timer","replace"});
+    QDBusConnection::sessionBus().asyncCall(msg);
 }
 bool UpdateBackend::networkAllowsAutomaticDownload() const {
     const auto bus=QDBusConnection::systemBus();
@@ -315,7 +331,12 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
         m_status=tr("The previous update job is no longer active.");
         checkPendingReboot();emit stateChanged();return;
     }
-    if(status!=0){m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");setError(tr("Update failed (status %1).").arg(status));return;}
+    if(status!=0){
+        m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        m_errorDetails=tr("systemd-sysupdate job result: %1").arg(status);
+        m_error=tr("The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.");
+        m_status=tr("Update could not be completed.");emit stateChanged();return;
+    }
     m_jobPath.clear();
     if(phase=="AutoAcquire"){
         m_busy=false;m_progress=100;
@@ -334,7 +355,22 @@ void UpdateBackend::releaseSubmission(){
     if(m_submitting)QDBusConnection::sessionBus().unregisterService("ch.spacefun.Tuxupdate.Submission");
     m_submitting=false;
 }
-void UpdateBackend::setError(const QString&s){if(!m_busy){m_guard.end();releaseSubmission();}m_error=s;m_status=tr("Update could not be completed.");emit stateChanged();}
+void UpdateBackend::setError(const QString&s){
+    if(!m_busy){m_guard.end();releaseSubmission();}
+    m_errorDetails=s;
+    const QString lower=s.toLower();
+    if(lower.contains("no space left")||lower.contains("enospc"))
+        m_error=tr("There is not enough free storage to download the update. Free some space and try again.");
+    else if(lower.contains("not authorized")||lower.contains("access denied")||lower.contains("polkit"))
+        m_error=tr("Permission was denied. Check the system update authorization and try again.");
+    else if(lower.contains("timed out")||lower.contains("timeout")||lower.contains("network")||lower.contains("connection"))
+        m_error=tr("The connection to the update service was interrupted. Check your network connection and try again.");
+    else if(lower.contains("structure needs cleaning")||lower.contains("euclean"))
+        m_error=tr("The update data is inconsistent. Tuxupdate will not continue automatically; check the system logs before trying again.");
+    else
+        m_error=tr("The update could not be completed. Your currently installed system remains in place. Try again later or inspect the technical details.");
+    m_status=tr("Update could not be completed.");emit stateChanged();
+}
 void UpdateBackend::reboot(){
     if(!m_rebootRequired)return;auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
     msg.setArguments({true});m_bus.asyncCall(msg);
