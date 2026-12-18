@@ -1,3 +1,14 @@
+tuxupdate (0.1.0~alpha10) unstable; urgency=medium
+
+  * Add opt-in background download retries with a user-scoped systemd timer.
+  * Retry only when automatic checking, automatic downloads, Auto-Retry and
+    the configured network policy all permit it; stop after three retries.
+  * Explain common update failures in plain language and expose technical
+    details separately in the interface.
+  * Add retry controls and error messages to all eight translation catalogs.
+
+ -- Lioh Moeller <noreply@github.com>  Fri, 18 Dec 2026 18:10:00 +0100
+
 tuxupdate (0.1.0~alpha9) unstable; urgency=medium
 
   * Recover a failed installation once by vacuuming the host target through
