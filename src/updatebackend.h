@@ -74,6 +74,7 @@ private:
     void applyTimerState();
     void applyRetryTimer(bool enabled);
     bool networkAllowsAutomaticDownload() const;
+    bool vacuumIncomplete(QString *error=nullptr) const;
     QEventLoop *m_backgroundLoop = nullptr;
     QString m_backgroundJobPath;
     int m_backgroundJobStatus = -1;
