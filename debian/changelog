@@ -3,6 +3,7 @@ tuxupdate (0.1.0~alpha9) unstable; urgency=medium
   * Recover a failed installation once by vacuuming the host target through
     systemd-sysupdated, then retry the same verified update.
   * Keep the sleep guard and submission lock correct across recovery.
+  * Limit automatic recovery to one attempt per confirmed installation.
 
  -- Lioh Moeller <noreply@github.com>  Fri, 18 Dec 2026 16:45:00 +0100
 
