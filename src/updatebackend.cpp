@@ -126,6 +126,15 @@ void UpdateBackend::applyRetryTimer(bool enabled){
     msg.setArguments({"tuxupdate-retry.timer","replace"});
     bus.asyncCall(msg);
 }
+bool UpdateBackend::vacuumIncomplete(QString *error) const {
+    auto msg=QDBusMessage::createMethodCall(service,path,iface,"Vacuum");
+    const auto reply=m_bus.call(msg,QDBus::Block,60000);
+    if(reply.type()==QDBusMessage::ErrorMessage){
+        if(error)*error=reply.errorMessage();
+        return false;
+    }
+    return true;
+}
 bool UpdateBackend::networkAllowsAutomaticDownload() const {
     const auto bus=QDBusConnection::systemBus();
     auto property=[&](const QString &object,const QString &interface,const QString &name)->QVariant {
@@ -335,6 +344,22 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
         m_status=tr("The previous update job is no longer active.");
         checkPendingReboot();emit stateChanged();return;
     }
+    if(status!=0&&phase=="Acquire"){
+        m_status=tr("Cleaning up incomplete download…");emit stateChanged();
+        call(path,iface,"Vacuum",{},[this,status](const QDBusMessage &reply){
+            m_busy=false;m_jobPath.clear();
+            m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+            if(reply.type()==QDBusMessage::ErrorMessage){
+                m_errorDetails=reply.errorMessage();
+                m_error=tr("The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.");
+            }else{
+                m_errorDetails=tr("systemd-sysupdate job result: %1").arg(status);
+                m_error=tr("The download failed. Incomplete update data was cleaned up. You can safely try the download again.");
+            }
+            m_status=tr("Download could not be completed.");emit stateChanged();
+        });
+        return;
+    }
     if(status!=0){
         m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
         m_errorDetails=tr("systemd-sysupdate job result: %1").arg(status);
@@ -484,6 +509,13 @@ int UpdateBackend::backgroundCheck(){
     m_backgroundLoop=nullptr;
     if(m_backgroundJobStatus!=0){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        QString vacuumError;
+        if(!vacuumIncomplete(&vacuumError)){
+            m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
+            sendNotification(tr("Download cleanup failed"),tr("The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs."));
+            qWarning()<<"Tuxupdate Vacuum failed:"<<vacuumError;
+            return 1;
+        }
         if(autoRetry()){
             const bool wasRetry=m_settings.value("retryPending").toBool();
             const int retriesDone=m_settings.value("retryCount",0).toInt()+(wasRetry?1:0);
