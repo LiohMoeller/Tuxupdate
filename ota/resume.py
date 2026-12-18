@@ -13,10 +13,41 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
-CACHE = Path('/var/cache/tuxupdate')
+CACHE = Path('/run/tuxupdate-cache')
 PULL = '/usr/lib/tuxupdate/systemd-pull.real'
-RESERVE = 256 * 1024**2
+RESERVE = 1024**3
+LIMIT = 4 * 1024**3
+
+
+def purge(cache, keep=None):
+    # Caller holds the same lock as the writer. Never follow user paths.
+    for old in cache.glob('*.part'):
+        if not re.fullmatch(r'[0-9a-f]{64}\.part', old.name):
+            continue
+        if keep is not None:
+            remove = old != keep
+        else:
+            remove = time.time() - old.stat().st_mtime >= 86400
+        if remove or old.stat().st_size > LIMIT:
+            old.unlink()
+
+
+def maintain(cache):
+    if not os.path.ismount(cache.parent):
+        raise ValueError('separate home partition required')
+    cache.mkdir(mode=0o700, exist_ok=True)
+    info = cache.lstat()
+    if cache.is_symlink() or info.st_uid or info.st_mode & 0o077:
+        raise ValueError('unsafe cache')
+    with (cache / 'lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        purge(cache)
+
 
 
 class SecureRedirect(urllib.request.HTTPRedirectHandler):
@@ -56,6 +87,8 @@ def download(url, path, digest, pause=time.sleep):
                         raise ValueError('incorrect range')
                 else:
                     raise ValueError('unexpected HTTP status')
+                if size + offset > LIMIT:
+                    raise ValueError('OTA cache limit exceeded')
                 with path.open('ab' if offset else 'wb') as out:
                     if shutil.disk_usage(path.parent).free < size + RESERVE:
                         raise ValueError('insufficient OTA cache space')
@@ -63,6 +96,8 @@ def download(url, path, digest, pause=time.sleep):
                         block = response.read1(min(size, 256 * 1024))
                         if not block:
                             raise ConnectionError('short transfer')
+                        if shutil.disk_usage(path.parent).free < len(block) + RESERVE:
+                            raise ValueError('OTA reserve reached')
                         out.write(block)
                         size -= len(block)
                     out.flush()
@@ -91,16 +126,18 @@ def run(args, cache=CACHE, helper=PULL):
     checks = re.findall(r'(?:^| )--verify[= ]([0-9a-fA-F]{64})(?= |$)', flat)
     sources = [i for i, arg in enumerate(args) if arg.startswith('https://')]
     if ('raw' not in args or '--direct' not in args or len(checks) != 1
-            or len(sources) != 1):
+            or len(sources) != 1
+            or urlsplit(args[sources[0]]).path.endswith(('.efi.xz', '.usr-verity.raw.xz',
+                                                        '.usr-verity-sig.raw.xz'))):
         os.execv(helper, [helper, *args])
+    if cache == CACHE and not os.path.ismount(cache):
+        raise ValueError("OTA cache bind mount missing")
     digest = checks[0].lower()
     index = sources[0]
     part = cache / (digest + '.part')
     with (cache / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for old in cache.glob('*.part'):
-            if old != part and time.time() - old.stat().st_mtime > 86400:
-                old.unlink()
+        purge(cache, keep=part)
         download(args[index], part, digest)
         local = args.copy()
         local[index] = part.as_uri()
@@ -112,7 +149,10 @@ def run(args, cache=CACHE, helper=PULL):
 
 if __name__ == '__main__':
     try:
-        sys.exit(run(sys.argv[1:]))
+        if sys.argv[1:] == ['--maintain-tuxupdate-cache']:
+            maintain(Path('/home/.tuxupdate-cache'))
+        else:
+            sys.exit(run(sys.argv[1:]))
     except Exception as exc:
         print('OTA resume failed:', type(exc).__name__, file=sys.stderr)
         sys.exit(1)

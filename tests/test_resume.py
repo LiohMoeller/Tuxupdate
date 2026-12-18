@@ -35,6 +35,37 @@ class Feed(BaseHTTPRequestHandler):
 
 
 class TestResume(unittest.TestCase):
+    def test_new_ota(self):
+        old = self.part.with_name('a'*64 + '.part')
+        old.write_bytes(DATA[:130000])
+        self.part.write_bytes(DATA[:3000])
+        def check(url, path, digest):
+            self.assertFalse(old.exists())
+            self.assertEqual(path.read_bytes(), DATA[:3000])
+            raise ConnectionError()
+        with patch.object(resume, 'download', check), self.assertRaises(ConnectionError):
+            resume.run(['raw', '--direct', '--verify', SHA, 'https://example.org/new.usr.raw.xz',
+                        '/dev/mock'], self.part.parent)
+
+    def test_expiry_lock(self):
+        self.part.write_bytes(DATA[:130000])
+        resume.os.utime(self.part, (1, 1))
+        with patch.object(resume.os.path, 'ismount', return_value=True), patch.object(
+                resume.Path, 'lstat', return_value=type('Info', (), {'st_uid':0,'st_mode':0o700})()):
+            with (self.part.parent/'lock').open('a') as lock:
+                resume.fcntl.flock(lock, resume.fcntl.LOCK_EX)
+                resume.maintain(self.part.parent)
+                self.assertTrue(self.part.exists())
+            resume.maintain(self.part.parent)
+            self.assertFalse(self.part.exists())
+
+    def test_space(self):
+        for key in ['LIMIT', 'RESERVE']:
+            with patch.object(resume, key, 1 if key == 'LIMIT' else 2**60):
+                with self.assertRaises(ValueError):
+                    resume.download(self.url, self.part, SHA)
+                self.assertFalse(self.part.exists() and self.part.stat().st_size)
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
