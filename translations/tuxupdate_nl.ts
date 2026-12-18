@@ -59,5 +59,15 @@
   <message><source>Download and install version %1? Your personal files are kept.</source><translation>Versie %1 downloaden en installeren? Je persoonlijke bestanden blijven behouden.</translation></message>
   <message><source>Restart the system?</source><translation>het systeem herstarten?</translation></message>
   <message><source>The update is installed. Restart to start the new version.</source><translation>De update is geïnstalleerd. Herstart om de nieuwe versie te starten.</translation></message>
+  <message><source>Automatically retry failed downloads</source><translation>Mislukte downloads automatisch opnieuw proberen</translation></message>
+  <message><source>Technical details: %1</source><translation>Technische details: %1</translation></message>
+  <message><source>There is not enough free storage to download the update. Free some space and try again.</source><translation>Er is onvoldoende opslagruimte. Maak ruimte vrij en probeer het opnieuw.</translation></message>
+  <message><source>Permission was denied. Check the system update authorization and try again.</source><translation>Toestemming geweigerd. Controleer de systeemupdate-autorisatie en probeer het opnieuw.</translation></message>
+  <message><source>The connection to the update service was interrupted. Check your network connection and try again.</source><translation>De verbinding met de updateservice is onderbroken. Controleer je netwerk en probeer het opnieuw.</translation></message>
+  <message><source>The update data is inconsistent. Tuxupdate will not continue automatically; check the system logs before trying again.</source><translation>De updatedata is inconsistent. Tuxupdate gaat niet automatisch verder; controleer de systeemlogboeken voordat je het opnieuw probeert.</translation></message>
+  <message><source>The update could not be completed. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>De update kon niet worden voltooid. Het huidige systeem blijft behouden. Probeer het later opnieuw of bekijk de technische details.</translation></message>
+  <message><source>The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>De updateservice kon de bewerking niet voltooien. Het huidige systeem blijft behouden. Probeer het later opnieuw of bekijk de technische details.</translation></message>
+  <message><source>Download interrupted</source><translation>Download onderbroken</translation></message>
+  <message><source>The download failed. Tuxupdate will retry automatically when the permitted network is available.</source><translation>De download is mislukt. Tuxupdate probeert het automatisch opnieuw zodra een toegestaan netwerk beschikbaar is.</translation></message>
  </context>
 </TS>
