@@ -14,6 +14,8 @@
   <message><source>Release notes: %1</source><translation>リリースノート: %1</translation></message>
   <message><source>Downloading and verifying update…</source><translation>アップデートをダウンロードして検証しています…</translation></message>
   <message><source>Installing update…</source><translation>アップデートをインストールしています…</translation></message>
+  <message><source>Cleaning up incomplete update…</source><translation>不完全なアップデートをクリーンアップしています…</translation></message>
+  <message><source>Could not clean up incomplete update: %1</source><translation>不完全なアップデートをクリーンアップできませんでした: %1</translation></message>
   <message><source>A system update is already running.</source><translation>システムアップデートはすでに実行中です。</translation></message>
   <message><source>An update is still running.</source><translation>アップデートを実行中です。</translation></message>
   <message><source>Update installed. Restart the system to finish.</source><translation>アップデートをインストールしました。完了するには システム を再起動してください。</translation></message>
