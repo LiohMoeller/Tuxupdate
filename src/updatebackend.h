@@ -38,7 +38,7 @@ public:
     bool rebootRequired() const { return m_rebootRequired; }
     bool autoCheck() const { return m_settings.value("autoCheck",true).toBool(); }
     bool notificationsEnabled() const { return m_settings.value("notificationsEnabled",true).toBool(); }
-    bool autoDownload() const { return autoCheck() && m_settings.value("autoDownload",false).toBool(); }
+    bool autoDownload() const { return autoCheck() && m_settings.value("autoDownload",true).toBool(); }
     bool autoRetry() const { return autoDownload() && m_settings.value("autoRetry",false).toBool(); }
     bool downloadOnMobile() const { return m_settings.value("downloadOnMobile",false).toBool(); }
     bool downloadReady() const { return !m_settings.value("downloadedVersion").toString().isEmpty() && m_settings.value("downloadedVersion").toString()==m_availableVersion; }
