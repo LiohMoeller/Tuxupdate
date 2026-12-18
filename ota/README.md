@@ -12,7 +12,10 @@ the matching original helper before enabling the override in the image.
 
 Remove competing helper overrides. Recreate the original copy on every systemd
 build. Require a separate mounted /home. Only /home/.tuxupdate-cache (root,
-0700) is bound at /run/tuxupdate-cache in the updater. Verify this mount
+0700) is bound at /var/cache/tuxupdate inside systemd-sysupdated. The host
+path outside the service namespace is only a CacheDirectory mount point.
+Maintenance locks the same files on /home without a user login. Both paths
+reject a missing mount or storage on the root filesystem. Verify this mount
 inside the service sandbox before rollout. Never stage on the root partition.
 
 One SHA256-named partial survives. A different verified raw payload removes

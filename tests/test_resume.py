@@ -50,7 +50,7 @@ class TestResume(unittest.TestCase):
     def test_expiry_lock(self):
         self.part.write_bytes(DATA[:130000])
         resume.os.utime(self.part, (1, 1))
-        with patch.object(resume.os.path, 'ismount', return_value=True), patch.object(
+        with patch.object(resume, 'require_storage'), patch.object(
                 resume.Path, 'lstat', return_value=type('Info', (), {'st_uid':0,'st_mode':0o700})()):
             with (self.part.parent/'lock').open('a') as lock:
                 resume.fcntl.flock(lock, resume.fcntl.LOCK_EX)
@@ -58,6 +58,27 @@ class TestResume(unittest.TestCase):
                 self.assertTrue(self.part.exists())
             resume.maintain(self.part.parent)
             self.assertFalse(self.part.exists())
+
+    def test_no_root_fallback(self):
+        args = ['raw', '--direct', '--verify', SHA, 'https://example.org/new.usr.raw.xz',
+                '/dev/mock']
+        with patch.object(resume.os.path, 'ismount', return_value=False), patch.object(
+                resume, 'download') as download:
+            with self.assertRaises(ValueError):
+                resume.run(args)
+            with self.assertRaises(ValueError):
+                resume.maintain(self.part.parent)
+            download.assert_not_called()
+            self.assertFalse((self.part.parent/'lock').exists())
+        with self.assertRaises(ValueError):
+            resume.require_storage(Path('/'))
+
+    def test_cache_unit(self):
+        conf = (Path(resume.__file__).parent/'50-resume.conf').read_text().splitlines()
+        self.assertEqual(resume.CACHE, Path('/var/cache/tuxupdate'))
+        self.assertIn('CacheDirectory=tuxupdate', conf)
+        self.assertIn('CacheDirectoryMode=0700', conf)
+        self.assertIn('BindPaths=/home/.tuxupdate-cache:' + str(resume.CACHE), conf)
 
     def test_space(self):
         for key in ['LIMIT', 'RESERVE']:

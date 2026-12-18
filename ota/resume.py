@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-CACHE = Path('/run/tuxupdate-cache')
+CACHE = Path('/var/cache/tuxupdate')
 PULL = '/usr/lib/tuxupdate/systemd-pull.real'
 RESERVE = 1024**3
 LIMIT = 4 * 1024**3
@@ -34,9 +34,13 @@ def purge(cache, keep=None):
             old.unlink()
 
 
+def require_storage(path):
+    if not os.path.ismount(path) or path.stat().st_dev == Path('/').stat().st_dev:
+        raise ValueError('separate OTA cache storage required')
+
+
 def maintain(cache):
-    if not os.path.ismount(cache.parent):
-        raise ValueError('separate home partition required')
+    require_storage(cache.parent)
     cache.mkdir(mode=0o700, exist_ok=True)
     info = cache.lstat()
     if cache.is_symlink() or info.st_uid or info.st_mode & 0o077:
@@ -130,8 +134,8 @@ def run(args, cache=CACHE, helper=PULL):
             or urlsplit(args[sources[0]]).path.endswith(('.efi.xz', '.usr-verity.raw.xz',
                                                         '.usr-verity-sig.raw.xz'))):
         os.execv(helper, [helper, *args])
-    if cache == CACHE and not os.path.ismount(cache):
-        raise ValueError("OTA cache bind mount missing")
+    if cache == CACHE:
+        require_storage(cache)
     digest = checks[0].lower()
     index = sources[0]
     part = cache / (digest + '.part')
