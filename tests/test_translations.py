@@ -36,6 +36,21 @@ class TranslationCatalogTest(unittest.TestCase):
                              f"{path.name}: missing {sorted(required - messages.keys())}")
         self.assertEqual(found, {"de", "en", "fr", "it", "es", "nl", "pt_BR", "ja"})
 
+    def test_retry_timer_is_user_scoped_and_bounded_by_settings(self):
+        root = Path(__file__).parents[1]
+        timer = (root / "data/tuxupdate-retry.timer").read_text()
+        service = (root / "data/tuxupdate-retry.service").read_text()
+        backend = (root / "src/updatebackend.cpp").read_text()
+        header = (root / "src/updatebackend.h").read_text()
+        self.assertIn("OnActiveSec=5min", timer)
+        self.assertIn("OnUnitActiveSec=5min", timer)
+        self.assertIn("ExecStart=/usr/bin/tuxupdate --background-check", service)
+        self.assertIn('m_settings.value("autoRetry",false)', header)
+        self.assertIn('if(autoRetry())', backend)
+        self.assertIn('retriesDone<3', backend)
+        self.assertIn('networkAllowsAutomaticDownload()', backend)
+        self.assertIn('applyRetryTimer(false)', backend)
+
 
 if __name__ == "__main__":
     unittest.main()
