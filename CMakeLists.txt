@@ -37,3 +37,8 @@ install(FILES data/ch.spacefun.tuxupdate.svg DESTINATION share/icons/hicolor/sca
 install(FILES data/tuxupdate-check.service data/tuxupdate-check.timer data/tuxupdate-retry.service data/tuxupdate-retry.timer DESTINATION lib/systemd/user)
 install(FILES ${QM_FILES} DESTINATION share/tuxupdate/translations)
 install(DIRECTORY data/release-notes/ DESTINATION share/tuxupdate/release-notes)
+
+install(PROGRAMS ota/resume.py DESTINATION lib/tuxupdate)
+install(FILES ota/50-resume.conf ota/tuxupdate-cache.service ota/tuxupdate-cache.timer ota/README.md DESTINATION share/tuxupdate)
+enable_testing()
+add_test(NAME ota-resume COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_resume.py)
