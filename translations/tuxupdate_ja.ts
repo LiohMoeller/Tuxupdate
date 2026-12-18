@@ -59,5 +59,15 @@
   <message><source>Download and install version %1? Your personal files are kept.</source><translation>バージョン %1 をダウンロードしてインストールしますか？個人ファイルは保持されます。</translation></message>
   <message><source>Restart the system?</source><translation>システム を再起動しますか？</translation></message>
   <message><source>The update is installed. Restart to start the new version.</source><translation>アップデートをインストールしました。新しいバージョンを起動するには再起動してください。</translation></message>
+  <message><source>Automatically retry failed downloads</source><translation>失敗したダウンロードを自動的に再試行する</translation></message>
+  <message><source>Technical details: %1</source><translation>技術的な詳細: %1</translation></message>
+  <message><source>There is not enough free storage to download the update. Free some space and try again.</source><translation>アップデートのダウンロードに必要な空き容量がありません。空き容量を確保して再試行してください。</translation></message>
+  <message><source>Permission was denied. Check the system update authorization and try again.</source><translation>アクセスが拒否されました。システムアップデートの認証を確認して再試行してください。</translation></message>
+  <message><source>The connection to the update service was interrupted. Check your network connection and try again.</source><translation>アップデートサービスへの接続が中断されました。ネットワークを確認して再試行してください。</translation></message>
+  <message><source>The update data is inconsistent. Tuxupdate will not continue automatically; check the system logs before trying again.</source><translation>アップデートデータに不整合があります。Tuxupdate は自動的に続行しません。再試行する前にシステムログを確認してください。</translation></message>
+  <message><source>The update could not be completed. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>アップデートを完了できませんでした。現在インストールされているシステムはそのまま保持されます。後でもう一度試すか、技術的な詳細を確認してください。</translation></message>
+  <message><source>The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>アップデートサービスは処理を完了できませんでした。現在のシステムはそのまま保持されます。後でもう一度試すか、技術的な詳細を確認してください。</translation></message>
+  <message><source>Download interrupted</source><translation>ダウンロードが中断されました</translation></message>
+  <message><source>The download failed. Tuxupdate will retry automatically when the permitted network is available.</source><translation>ダウンロードに失敗しました。許可されたネットワークが利用可能になると、Tuxupdate は自動的に再試行します。</translation></message>
  </context>
 </TS>
