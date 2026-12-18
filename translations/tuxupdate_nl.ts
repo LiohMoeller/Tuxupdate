@@ -14,6 +14,8 @@
   <message><source>Release notes: %1</source><translation>Releaseopmerkingen: %1</translation></message>
   <message><source>Downloading and verifying update…</source><translation>Update downloaden en verifiëren…</translation></message>
   <message><source>Installing update…</source><translation>Update installeren…</translation></message>
+  <message><source>Cleaning up incomplete update…</source><translation>Onvolledige update wordt opgeschoond…</translation></message>
+  <message><source>Could not clean up incomplete update: %1</source><translation>De onvolledige update kon niet worden opgeschoond: %1</translation></message>
   <message><source>A system update is already running.</source><translation>Er wordt al een systeemupdate uitgevoerd.</translation></message>
   <message><source>An update is still running.</source><translation>Er wordt nog een update uitgevoerd.</translation></message>
   <message><source>Update installed. Restart the system to finish.</source><translation>Update geïnstalleerd. Herstart het systeem om af te ronden.</translation></message>
