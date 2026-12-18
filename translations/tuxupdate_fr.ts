@@ -69,5 +69,12 @@
   <message><source>The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>Le service de mise à jour n’a pas pu terminer l’opération. Le système installé reste en place. Réessayez plus tard ou consultez les détails techniques.</translation></message>
   <message><source>Download interrupted</source><translation>Téléchargement interrompu</translation></message>
   <message><source>The download failed. Tuxupdate will retry automatically when the permitted network is available.</source><translation>Le téléchargement a échoué. Tuxupdate réessaiera automatiquement lorsqu’un réseau autorisé sera disponible.</translation></message>
- </context>
+   <message><source>Cleaning up incomplete download…</source><translation>Cleaning up incomplete download…</translation></message>
+  <message><source>The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.</source><translation>The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.</translation></message>
+  <message><source>systemd-sysupdate job result: %1</source><translation>systemd-sysupdate job result: %1</translation></message>
+  <message><source>The download failed. Incomplete update data was cleaned up. You can safely try the download again.</source><translation>The download failed. Incomplete update data was cleaned up. You can safely try the download again.</translation></message>
+  <message><source>Download could not be completed.</source><translation>Download could not be completed.</translation></message>
+  <message><source>Download cleanup failed</source><translation>Download cleanup failed</translation></message>
+  <message><source>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</source><translation>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</translation></message>
+</context>
 </TS>
