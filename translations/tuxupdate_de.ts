@@ -69,5 +69,12 @@
   <message><source>The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>Der Updatedienst konnte den Vorgang nicht abschliessen. Dein derzeit installiertes System bleibt erhalten. Versuche es später erneut oder prüfe die technischen Details.</translation></message>
   <message><source>Download interrupted</source><translation>Download unterbrochen</translation></message>
   <message><source>The download failed. Tuxupdate will retry automatically when the permitted network is available.</source><translation>Der Download ist fehlgeschlagen. Tuxupdate versucht es automatisch erneut, sobald ein erlaubtes Netzwerk verfügbar ist.</translation></message>
- </context>
+   <message><source>Cleaning up incomplete download…</source><translation>Unvollständigen Download bereinigen…</translation></message>
+  <message><source>The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.</source><translation>Der unvollständige Download konnte nicht bereinigt werden. Es wird kein weiterer Download gestartet. Prüfe die Update-Berechtigung oder die Systemprotokolle.</translation></message>
+  <message><source>systemd-sysupdate job result: %1</source><translation>Ergebnis des systemd-sysupdate-Auftrags: %1</translation></message>
+  <message><source>The download failed. Incomplete update data was cleaned up. You can safely try the download again.</source><translation>Der Download ist fehlgeschlagen. Unvollständige Updatedaten wurden bereinigt. Du kannst den Download erneut versuchen.</translation></message>
+  <message><source>Download could not be completed.</source><translation>Download konnte nicht abgeschlossen werden.</translation></message>
+  <message><source>Download cleanup failed</source><translation>Bereinigung des Downloads fehlgeschlagen</translation></message>
+  <message><source>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</source><translation>Der unvollständige Download konnte nicht bereinigt werden. Es erfolgt kein erneuter Versuch. Prüfe die Update-Berechtigung oder die Systemprotokolle.</translation></message>
+</context>
 </TS>
