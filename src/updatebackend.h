@@ -19,12 +19,14 @@ class UpdateBackend final : public QObject {
     Q_PROPERTY(bool rebootRequired READ rebootRequired NOTIFY stateChanged)
     Q_PROPERTY(bool autoCheck READ autoCheck NOTIFY stateChanged)
     Q_PROPERTY(bool autoDownload READ autoDownload NOTIFY stateChanged)
+    Q_PROPERTY(bool autoRetry READ autoRetry NOTIFY stateChanged)
     Q_PROPERTY(bool downloadOnMobile READ downloadOnMobile NOTIFY stateChanged)
     Q_PROPERTY(bool downloadReady READ downloadReady NOTIFY stateChanged)
     Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled NOTIFY stateChanged)
     Q_PROPERTY(QString lastCheck READ lastCheck NOTIFY stateChanged)
     Q_PROPERTY(QString releaseNotes READ releaseNotes NOTIFY stateChanged)
     Q_PROPERTY(QString errorString READ errorString NOTIFY stateChanged)
+    Q_PROPERTY(QString errorDetails READ errorDetails NOTIFY stateChanged)
 public:
     explicit UpdateBackend(QObject *parent=nullptr);
     QString installedVersion() const { return m_installedVersion; }
@@ -37,17 +39,20 @@ public:
     bool autoCheck() const { return m_settings.value("autoCheck",true).toBool(); }
     bool notificationsEnabled() const { return m_settings.value("notificationsEnabled",true).toBool(); }
     bool autoDownload() const { return autoCheck() && m_settings.value("autoDownload",false).toBool(); }
+    bool autoRetry() const { return autoDownload() && m_settings.value("autoRetry",false).toBool(); }
     bool downloadOnMobile() const { return m_settings.value("downloadOnMobile",false).toBool(); }
     bool downloadReady() const { return !m_settings.value("downloadedVersion").toString().isEmpty() && m_settings.value("downloadedVersion").toString()==m_availableVersion; }
     QString lastCheck() const { return m_lastCheck; }
     QString releaseNotes() const { return m_releaseNotes; }
     QString errorString() const { return m_error; }
+    QString errorDetails() const { return m_errorDetails; }
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void installUpdate();
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void setAutoCheck(bool enabled);
     Q_INVOKABLE void setAutoDownload(bool enabled);
     Q_INVOKABLE void setDownloadOnMobile(bool enabled);
+    Q_INVOKABLE void setAutoRetry(bool enabled);
     Q_INVOKABLE void setNotificationsEnabled(bool enabled);
     int backgroundCheck();
 signals:
@@ -67,6 +72,7 @@ private:
     void sendNotification(const QString&, const QString&);
     bool batterySafe(QString *reason) const;
     void applyTimerState();
+    void applyRetryTimer(bool enabled);
     bool networkAllowsAutomaticDownload() const;
     QEventLoop *m_backgroundLoop = nullptr;
     QString m_backgroundJobPath;
@@ -81,7 +87,7 @@ private:
     QTimer m_poll;
     QSettings m_settings;
     QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;
-    QString m_lastCheck, m_releaseNotes, m_error;
+    QString m_lastCheck, m_releaseNotes, m_error, m_errorDetails;
     int m_progress = 0;
     bool m_busy = false, m_rebootRequired = false, m_recoveryAttempted = false;
 };
