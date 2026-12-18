@@ -41,3 +41,5 @@ This repository is under active development. A successful compile is not a hardw
 - [Spacefun Community](https://spacefun.ch/community)
 
 <!-- CI: validate the consolidated eight-language retry and recovery catalogs at the latest main revision. -->
+
+<!-- Release trigger: v0.1.0-alpha10 -->
