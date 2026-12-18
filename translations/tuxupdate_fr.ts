@@ -14,6 +14,8 @@
   <message><source>Release notes: %1</source><translation>Notes de version : %1</translation></message>
   <message><source>Downloading and verifying update…</source><translation>Téléchargement et vérification de la mise à jour…</translation></message>
   <message><source>Installing update…</source><translation>Installation de la mise à jour…</translation></message>
+  <message><source>Cleaning up incomplete update…</source><translation>Nettoyage de la mise à jour incomplète…</translation></message>
+  <message><source>Could not clean up incomplete update: %1</source><translation>Impossible de nettoyer la mise à jour incomplète : %1</translation></message>
   <message><source>A system update is already running.</source><translation>Une mise à jour système est déjà en cours.</translation></message>
   <message><source>An update is still running.</source><translation>Une mise à jour est toujours en cours.</translation></message>
   <message><source>Update installed. Restart the system to finish.</source><translation>Mise à jour installée. Redémarrez le système pour terminer.</translation></message>
