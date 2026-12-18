@@ -89,6 +89,7 @@ Kirigami.ApplicationWindow {
                 }
                 Label { visible: updateBackend.busy; text: updateBackend.status; wrapMode: Text.Wrap; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
                 Label { visible: !!updateBackend.errorString; text: updateBackend.errorString; color: Kirigami.Theme.negativeTextColor; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                Label { visible: !!updateBackend.errorDetails; text: qsTr("Technical details: %1").arg(updateBackend.errorDetails); color: Kirigami.Theme.disabledTextColor; font.pixelSize: Kirigami.Theme.smallFont.pixelSize; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Label { visible: !!updateBackend.releaseNotes; text: updateBackend.releaseNotes; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Button { visible: updateBackend.updateAvailable&&!updateBackend.busy; text: updateBackend.downloadReady ? qsTranslate("UpdateBackend", "Install update") : qsTr("Download and install"); icon.name: updateBackend.downloadReady ? "system-software-update" : "download"; Layout.fillWidth: true; onClicked: confirmDialog.open() }
                 Button { objectName: "restartButton"; visible: updateBackend.rebootRequired; text: qsTr("Restart now"); icon.name: "system-reboot"; Layout.fillWidth: true; onClicked: rebootDialog.open() }
@@ -132,6 +133,12 @@ Kirigami.ApplicationWindow {
                     checked: updateBackend.autoDownload
                     enabled: updateBackend.autoCheck
                     onToggled: updateBackend.setAutoDownload(checked)
+                }
+                SettingsSwitch {
+                    text: qsTranslate("UpdateBackend", "Automatically retry failed downloads")
+                    checked: updateBackend.autoRetry
+                    enabled: updateBackend.autoCheck && updateBackend.autoDownload
+                    onToggled: updateBackend.setAutoRetry(checked)
                 }
                 Label {
                     text: qsTranslate("UpdateBackend", "Download network")
