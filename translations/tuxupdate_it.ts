@@ -37,6 +37,43 @@
   <message><source>The update could not be downloaded. You can try again in Tuxupdate.</source><translation>Impossibile scaricare l’aggiornamento. Puoi riprovare in Tuxupdate.</translation></message>
   <message><source>Update ready to install</source><translation>Aggiornamento pronto per l’installazione</translation></message>
   <message><source>Version %1 has been downloaded and verified. Open Tuxupdate to install it.</source><translation>La versione %1 è stata scaricata e verificata. Apri Tuxupdate per installarla.</translation></message>
+
+  <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
+  <message><source>Updates</source><translation>Aggiornamenti</translation></message>
+  <message><source>Settings</source><translation>Impostazioni</translation></message>
+  <message><source>System update</source><translation>Aggiornamento del sistema</translation></message>
+  <message><source>An update is available</source><translation>È disponibile un aggiornamento</translation></message>
+  <message><source>Your system is up to date</source><translation>Il sistema è aggiornato</translation></message>
+  <message><source>Installed version: %1</source><translation>Versione installata: %1</translation></message>
+  <message><source>Available version: %1</source><translation>Versione disponibile: %1</translation></message>
+  <message><source>Download and install</source><translation>Scarica e installa</translation></message>
+  <message><source>Restart now</source><translation>Riavvia ora</translation></message>
+  <message><source>Check for updates</source><translation>Cerca aggiornamenti</translation></message>
+  <message><source>Last checked: %1</source><translation>Ultimo controllo: %1</translation></message>
+  <message><source>Check for updates automatically</source><translation>Cerca automaticamente gli aggiornamenti</translation></message>
+  <message><source>Update notifications</source><translation>Notifiche degli aggiornamenti</translation></message>
+  <message><source>Downloads and installation always require your confirmation. Automatic downloads are not enabled.</source><translation>Il download e l’installazione richiedono sempre la tua conferma. I download automatici non sono attivi.</translation></message>
+  <message><source>Install system update?</source><translation>Installare l’aggiornamento di sistema?</translation></message>
+  <message><source>Download and install version %1? Your personal files are kept.</source><translation>Scaricare e installare la versione %1? I tuoi file personali vengono conservati.</translation></message>
+  <message><source>Restart the system?</source><translation>Riavviare il sistema?</translation></message>
+  <message><source>The update is installed. Restart to start the new version.</source><translation>L’aggiornamento è installato. Riavvia per usare la nuova versione.</translation></message>
+  <message><source>Automatically retry failed downloads</source><translation>Riprova automaticamente i download non riusciti</translation></message>
+  <message><source>Technical details: %1</source><translation>Dettagli tecnici: %1</translation></message>
+  <message><source>There is not enough free storage to download the update. Free some space and try again.</source><translation>Spazio di archiviazione insufficiente. Libera spazio e riprova.</translation></message>
+  <message><source>Permission was denied. Check the system update authorization and try again.</source><translation>Autorizzazione negata. Controlla i permessi di aggiornamento e riprova.</translation></message>
+  <message><source>The connection to the update service was interrupted. Check your network connection and try again.</source><translation>La connessione al servizio di aggiornamento è stata interrotta. Controlla la rete e riprova.</translation></message>
+  <message><source>The update data is inconsistent. Tuxupdate will not continue automatically; check the system logs before trying again.</source><translation>I dati dell’aggiornamento non sono coerenti. Tuxupdate non continuerà automaticamente; controlla i log di sistema prima di riprovare.</translation></message>
+  <message><source>The update could not be completed. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>L’aggiornamento non è stato completato. Il sistema attualmente installato rimane invariato. Riprova più tardi o consulta i dettagli tecnici.</translation></message>
+  <message><source>The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>Il servizio di aggiornamento non ha completato l’operazione. Il sistema installato rimane invariato. Riprova più tardi o consulta i dettagli tecnici.</translation></message>
+  <message><source>Download interrupted</source><translation>Download interrotto</translation></message>
+  <message><source>The download failed. Tuxupdate will retry automatically when the permitted network is available.</source><translation>Download non riuscito. Tuxupdate riproverà automaticamente quando sarà disponibile una rete consentita.</translation></message>
+  <message><source>Cleaning up incomplete download…</source><translation>Cleaning up incomplete download…</translation></message>
+  <message><source>The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.</source><translation>The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.</translation></message>
+  <message><source>systemd-sysupdate job result: %1</source><translation>systemd-sysupdate job result: %1</translation></message>
+  <message><source>The download failed. Incomplete update data was cleaned up. You can safely try the download again.</source><translation>The download failed. Incomplete update data was cleaned up. You can safely try the download again.</translation></message>
+  <message><source>Download could not be completed.</source><translation>Download could not be completed.</translation></message>
+  <message><source>Download cleanup failed</source><translation>Download cleanup failed</translation></message>
+  <message><source>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</source><translation>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</translation></message>
 </context>
  <context><name>Main</name>
   <message><source>Tuxupdate</source><translation>Tuxupdate</translation></message>
