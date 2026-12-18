@@ -55,17 +55,35 @@ void UpdateBackend::sendNotification(const QString &title,const QString &body){
     QDBusConnection::sessionBus().asyncCall(notify);
 }
 void UpdateBackend::checkPendingReboot(){
-    call(path,iface,"GetVersion",{},[this](const QDBusMessage&r){
-        if(r.type()==QDBusMessage::ErrorMessage||r.arguments().isEmpty())return;
-        const QString installed=r.arguments().first().toString();
-        if(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion){
-            m_rebootRequired=true;m_status=tr("An installed update is waiting for a restart.");
-            if(m_settings.value("notifiedRebootVersion").toString()!=installed){
-                sendNotification(tr("Restart required"),tr("The update is installed. Restart the system to use the new version."));
-                m_settings.setValue("notifiedRebootVersion",installed);
-            }
-            emit stateChanged();
+    // A newer staged version is not sufficient evidence that the update
+    // transaction has finished: sysupdated may still be acquiring/installing.
+    // Always let active jobs take precedence over the reboot notification.
+    call(manager,managerIface,"ListJobs",{},[this](const QDBusMessage &jobsReply){
+        if(jobsReply.type()==QDBusMessage::ErrorMessage||jobsReply.signature()!="a(tsuo)"||jobsReply.arguments().isEmpty())
+            return; // Unknown job state: do not announce reboot yet.
+        bool active=false;
+        const auto jobs=jobsReply.arguments().first().value<QDBusArgument>();
+        jobs.beginArray();
+        while(!jobs.atEnd()){
+            quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+            jobs.beginStructure();jobs>>id>>type>>percent>>object;jobs.endStructure();
+            if(type=="acquire"||type=="install"||type=="update"){active=true;break;}
         }
+        jobs.endArray();
+        if(active)return;
+        call(path,iface,"GetVersion",{},[this](const QDBusMessage&r){
+            if(r.type()==QDBusMessage::ErrorMessage||r.arguments().isEmpty())return;
+            const QString installed=r.arguments().first().toString();
+            if(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion){
+                m_rebootRequired=true;m_busy=false;m_progress=100;
+                m_status=tr("An installed update is waiting for a restart.");
+                if(m_settings.value("notifiedRebootVersion").toString()!=installed){
+                    sendNotification(tr("Restart required"),tr("The update is installed. Restart the system to use the new version."));
+                    m_settings.setValue("notifiedRebootVersion",installed);
+                }
+                emit stateChanged();
+            }
+        });
     });
 }
 bool UpdateBackend::batterySafe(QString *reason) const {
