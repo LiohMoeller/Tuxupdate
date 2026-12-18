@@ -59,5 +59,15 @@
   <message><source>Download and install version %1? Your personal files are kept.</source><translation>Version %1 herunterladen und installieren? Deine persönlichen Dateien bleiben erhalten.</translation></message>
   <message><source>Restart the system?</source><translation>System neu starten?</translation></message>
   <message><source>The update is installed. Restart to start the new version.</source><translation>Das Update ist installiert. Starte neu, um die neue Version zu verwenden.</translation></message>
+  <message><source>Automatically retry failed downloads</source><translation>Fehlgeschlagene Downloads automatisch wiederholen</translation></message>
+  <message><source>Technical details: %1</source><translation>Technische Details: %1</translation></message>
+  <message><source>There is not enough free storage to download the update. Free some space and try again.</source><translation>Nicht genügend freier Speicherplatz für das Update. Gib Speicherplatz frei und versuche es erneut.</translation></message>
+  <message><source>Permission was denied. Check the system update authorization and try again.</source><translation>Die Berechtigung wurde verweigert. Prüfe die Systemupdate-Autorisierung und versuche es erneut.</translation></message>
+  <message><source>The connection to the update service was interrupted. Check your network connection and try again.</source><translation>Die Verbindung zum Updatedienst wurde unterbrochen. Prüfe deine Netzwerkverbindung und versuche es erneut.</translation></message>
+  <message><source>The update data is inconsistent. Tuxupdate will not continue automatically; check the system logs before trying again.</source><translation>Die Updatedaten sind inkonsistent. Tuxupdate fährt nicht automatisch fort. Prüfe vor einem neuen Versuch die Systemprotokolle.</translation></message>
+  <message><source>The update could not be completed. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>Das Update konnte nicht abgeschlossen werden. Dein derzeit installiertes System bleibt erhalten. Versuche es später erneut oder prüfe die technischen Details.</translation></message>
+  <message><source>The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.</source><translation>Der Updatedienst konnte den Vorgang nicht abschliessen. Dein derzeit installiertes System bleibt erhalten. Versuche es später erneut oder prüfe die technischen Details.</translation></message>
+  <message><source>Download interrupted</source><translation>Download unterbrochen</translation></message>
+  <message><source>The download failed. Tuxupdate will retry automatically when the permitted network is available.</source><translation>Der Download ist fehlgeschlagen. Tuxupdate versucht es automatisch erneut, sobald ein erlaubtes Netzwerk verfügbar ist.</translation></message>
  </context>
 </TS>
