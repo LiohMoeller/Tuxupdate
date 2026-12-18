@@ -151,7 +151,7 @@ void UpdateBackend::setNotificationsEnabled(bool enabled){
     m_settings.setValue("notificationsEnabled",enabled);emit stateChanged();
 }
 void UpdateBackend::refresh() {
-    if(m_busy)return; m_error.clear();m_status=tr("Checking for updates…");emit stateChanged();
+    if(m_busy)return; m_error.clear();m_errorDetails.clear();m_status=tr("Checking for updates…");emit stateChanged();
     call(path,iface,"CheckNew",{},[this](const QDBusMessage&r){
         if(r.type()==QDBusMessage::ErrorMessage||r.arguments().isEmpty()){setError(r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());return;}
         m_availableVersion=r.arguments().first().toString();
@@ -425,7 +425,7 @@ int UpdateBackend::backgroundCheck(){
         return 0;
     }
     if(!networkAllowsAutomaticDownload())return 0;
-    if(m_settings.value("downloadedVersion").toString()==version)return 0;
+    if(m_settings.value("downloadedVersion").toString()==version){m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);return 0;}
     // The background process exits on return, releasing this bus name.
     if(!QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission"))return 0;
     SleepGuard guard;
