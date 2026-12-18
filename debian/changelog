@@ -1,4 +1,4 @@
-tuxupdate (0.1.0~alpha12~rc1) unstable; urgency=medium
+tuxupdate (0.1.0~alpha12) unstable; urgency=medium
 
   * Package opt-in resumable OTA downloads and cache maintenance units.
   * Keep image integration disabled until systemd handoff is verified.
