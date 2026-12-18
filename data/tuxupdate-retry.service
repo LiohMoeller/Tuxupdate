@@ -1,0 +1,6 @@
+[Unit]
+Description=Retry a failed Tuxupdate background download
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/tuxupdate --background-check
