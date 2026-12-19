@@ -1,0 +1,17 @@
+[Unit]
+Description=Tuxupdate resource request
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/lib/tuxupdate/provider.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+ProtectSystem=full
+ProtectKernelTunables=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RuntimeMaxSec=2h
+UMask=0077

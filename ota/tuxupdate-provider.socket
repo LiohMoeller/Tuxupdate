@@ -1,0 +1,12 @@
+[Unit]
+Description=Local Tuxupdate resource transport
+ConditionPathExists=/usr/lib/tuxupdate/feed
+
+[Socket]
+ListenStream=/run/tuxupdate-provider.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=12
+
+[Install]
+WantedBy=sockets.target

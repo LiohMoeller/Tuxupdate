@@ -1,3 +1,10 @@
+tuxupdate (0.1.0~alpha14) unstable; urgency=medium
+
+  * Add opt-in systemd ResourceProvider support with per-user partial downloads.
+  * Keep the Debian pull binary and signed manifest checks unchanged.
+
+ -- Lioh Moeller <noreply@github.com>  Sat, 19 Dec 2026 12:08:00 +0100
+
 tuxupdate (0.1.0~alpha13) unstable; urgency=medium
 
   * Bound job monitoring on D-Bus errors without vacuuming an unknown job.

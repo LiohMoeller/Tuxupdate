@@ -20,11 +20,11 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential cmake g++ qt6-base-dev qt6-declarative-dev qt6-l10n-tools qml6-module-org-kde-kirigami qml6-module-qtquick-controls qml6-module-qtquick-layouts debhelper devscripts lintian python3 python3-dbus python3-gi dbus-daemon
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd-container build-essential cmake g++ qt6-base-dev qt6-declarative-dev qt6-l10n-tools qml6-module-org-kde-kirigami qml6-module-qtquick-controls qml6-module-qtquick-layouts debhelper devscripts lintian python3 python3-dbus python3-gi dbus-daemon
       - name: Configure and build
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --parallel 2
       - name: Run tests
-        run: python3 -m unittest discover -s tests -v
+        run: TEST_SYSTEMD_PROVIDER=1 python3 -m unittest discover -s tests -v
       - name: Exercise logind descriptor lifetime
         run: |
           cmake --build build --target monitor-test --parallel 2

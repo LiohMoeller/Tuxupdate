@@ -41,3 +41,7 @@ install(DIRECTORY data/release-notes/ DESTINATION share/tuxupdate/release-notes)
 add_executable(monitor-test EXCLUDE_FROM_ALL tests/monitor.cpp src/updatebackend.cpp src/sleepguard.cpp)
 target_include_directories(monitor-test PRIVATE src)
 target_link_libraries(monitor-test PRIVATE Qt6::Core Qt6::DBus)
+
+install(FILES ota/provider.py DESTINATION lib/tuxupdate)
+install(FILES ota/tuxupdate-provider.socket ota/tuxupdate-provider@.service DESTINATION lib/systemd/system)
+install(FILES ota/tuxupdate-clean.service ota/tuxupdate-clean.timer DESTINATION lib/systemd/user)
