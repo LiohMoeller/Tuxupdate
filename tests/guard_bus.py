@@ -84,6 +84,11 @@ assert not select.select([read], [], [], 0)[0]
 pump(5, lambda: p.poll() is not None)
 assert p.poll() == 0 and os.read(read, 1) == b''
 os.close(read)
+jobs.clear()
+for unavailable in (True, False):
+    p = subprocess.Popen(['build/monitor-test', '--background-check'])
+    pump(7, lambda: p.poll() is not None)
+    assert p.poll() == 0, 'unknown job must not trigger Vacuum or reboot'
 denied = True
 assert start().poll() == 1
 assert not bus.name_has_owner(owner+'.Ready')

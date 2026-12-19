@@ -37,3 +37,7 @@ install(FILES data/ch.spacefun.tuxupdate.svg DESTINATION share/icons/hicolor/sca
 install(FILES data/tuxupdate-check.service data/tuxupdate-check.timer data/tuxupdate-retry.service data/tuxupdate-retry.timer DESTINATION lib/systemd/user)
 install(FILES ${QM_FILES} DESTINATION share/tuxupdate/translations)
 install(DIRECTORY data/release-notes/ DESTINATION share/tuxupdate/release-notes)
+
+add_executable(monitor-test EXCLUDE_FROM_ALL tests/monitor.cpp src/updatebackend.cpp src/sleepguard.cpp)
+target_include_directories(monitor-test PRIVATE src)
+target_link_libraries(monitor-test PRIVATE Qt6::Core Qt6::DBus)

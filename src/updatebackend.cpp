@@ -274,7 +274,9 @@ void UpdateBackend::loadJob(){
     m_busy=true;
     const QString savedPath=m_jobPath;
     call(manager,managerIface,"ListJobs",{},[this,savedPath](const QDBusMessage &reply){
-        if(reply.type()==QDBusMessage::ErrorMessage){m_busy=false;setError(reply.errorMessage());return;}
+        if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="a(tsuo)"){
+            m_busy=false;m_jobPath.clear();setError(tr("System update service unavailable."));return;
+        }
         bool found=false;
         if(reply.type()!=QDBusMessage::ErrorMessage&&!reply.arguments().isEmpty()){
             const QDBusArgument a=reply.arguments().first().value<QDBusArgument>();a.beginArray();
@@ -317,7 +319,7 @@ void UpdateBackend::pollJob(){
     call(manager,managerIface,"ListJobs",{},[this,current](const QDBusMessage &r){
         m_pollPending=false;
         if(current!=m_jobPath)return;
-        if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="a(tsuo)"){
+        const auto lost=[this](){
             if(++m_pollFailures<10)return;
             m_pollFailures=0;
             m_poll.stop();
@@ -325,9 +327,11 @@ void UpdateBackend::pollJob(){
             m_jobPath.clear();
             m_busy=false;
             setError(tr("System update service unavailable."));
+        };
+        if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="a(tsuo)"){
+            lost();
             return;
         }
-        m_pollFailures=0;
         const auto a=r.arguments().first().value<QDBusArgument>();
         a.beginArray();
         bool found=false;
@@ -337,8 +341,8 @@ void UpdateBackend::pollJob(){
             if(object.path()==current){found=true;m_progress=int(percent);}
         }
         a.endArray();
-        if(found)emit stateChanged();
-        else finishJob(0,QDBusObjectPath(current),-1);
+        if(found){m_pollFailures=0;emit stateChanged();}
+        else lost(); // JobRemoved may still arrive after the snapshot.
     });
 }
 void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
@@ -527,7 +531,6 @@ int UpdateBackend::backgroundCheck(){
             if(++failures>=4){unknown=true;loop.quit();}
             return;
         }
-        failures=0;
         const auto a=reply.arguments().first().value<QDBusArgument>();
         a.beginArray();
         bool found=false;
@@ -537,7 +540,8 @@ int UpdateBackend::backgroundCheck(){
             found |= object.path()==m_backgroundJobPath;
         }
         a.endArray();
-        if(!found)loop.quit();
+        if(found)failures=0;
+        else if(++failures>=4){unknown=true;loop.quit();}
     });
     watchdog.start(15000);
     loop.exec();

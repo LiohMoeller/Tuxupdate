@@ -61,6 +61,7 @@ private slots:
     void finishJob(quint64 id, const QDBusObjectPath &path, int status);
     void backgroundJobRemoved(quint64 id, const QDBusObjectPath &path, int status);
 private:
+    friend struct MonitorTest;
     using ReplyHandler = std::function<void(const QDBusMessage&)>;
     void call(const QString&, const QString&, const QString&, const QList<QVariant>&, ReplyHandler);
     void loadInstalledVersion();
