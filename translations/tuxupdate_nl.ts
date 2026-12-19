@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="nl">
  <context><name>UpdateBackend</name>
+  <message><source>No internet connection</source><translation>Geen internetverbinding</translation></message>
+  <message><source>Update check failed</source><translation>Zoeken naar updates mislukt</translation></message>
+  <message><source>Update status unknown</source><translation>Updatestatus onbekend</translation></message>
+  <message><source>Connect your device to the internet and try again.</source><translation>Verbind je apparaat met internet en probeer het opnieuw.</translation></message>
+  <message><source>Could not check for updates. Check your internet connection or try again later.</source><translation>Kon niet naar updates zoeken. Controleer je internetverbinding of probeer het later opnieuw.</translation></message>
   <message><source>Restart required</source><translation>Opnieuw opstarten vereist</translation></message>
   <message><source>The update is installed. Restart the system to use the new version.</source><translation>De update is geïnstalleerd. Start het systeem opnieuw op om de nieuwe versie te gebruiken.</translation></message>
   <message><source>Could not start update.</source><translation>De update kon niet worden gestart.</translation></message>
@@ -115,3 +120,4 @@
   <message><source>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</source><translation>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</translation></message>
 </context>
 </TS>
+

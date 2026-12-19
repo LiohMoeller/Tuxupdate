@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="en">
  <context><name>UpdateBackend</name>
+  <message><source>No internet connection</source><translation>No internet connection</translation></message>
+  <message><source>Update check failed</source><translation>Update check failed</translation></message>
+  <message><source>Update status unknown</source><translation>Update status unknown</translation></message>
+  <message><source>Connect your device to the internet and try again.</source><translation>Connect your device to the internet and try again.</translation></message>
+  <message><source>Could not check for updates. Check your internet connection or try again later.</source><translation>Could not check for updates. Check your internet connection or try again later.</translation></message>
   <message><source>Restart required</source><translation>Restart required</translation></message>
   <message><source>The update is installed. Restart the system to use the new version.</source><translation>The update is installed. Restart the system to use the new version.</translation></message>
   <message><source>Could not start update.</source><translation>Could not start update.</translation></message>
@@ -115,3 +120,4 @@
   <message><source>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</source><translation>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</translation></message>
 </context>
 </TS>
+

@@ -30,6 +30,8 @@ UpdateBackend::UpdateBackend(QObject *p):QObject(p) {
     connect(&m_poll,&QTimer::timeout,this,&UpdateBackend::pollJob);
     m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(finishJob(quint64,QDBusObjectPath,int)));
     if (!QCoreApplication::arguments().contains("--background-check")) {
+        m_bus.connect("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+                      "org.freedesktop.NetworkManager", "StateChanged", this, SLOT(networkStateChanged(uint)));
         applyTimerState(); checkPendingReboot(); loadJob();
     }
 }
@@ -181,27 +183,82 @@ bool UpdateBackend::networkAllowsAutomaticDownload() const {
 void UpdateBackend::setNotificationsEnabled(bool enabled){
     m_settings.setValue("notificationsEnabled",enabled);emit stateChanged();
 }
+QString UpdateBackend::checkTitle() const {
+    if(m_checking)return tr("Checking for updates…");
+    if(m_checkFailed)return m_offline ? tr("No internet connection") : tr("Update check failed");
+    if(!m_checkSucceeded)return tr("Update status unknown");
+    return m_availableVersion.isEmpty() ? tr("The system is up to date.") : tr("A new version is available.");
+}
+void UpdateBackend::setCheckError(bool offline, const QString &details){
+    m_checking=false;
+    m_checkSucceeded=false;
+    m_checkFailed=true;
+    m_offline=offline;
+    m_errorDetails=details;
+    m_error=offline
+        ? tr("Connect your device to the internet and try again.")
+        : tr("Could not check for updates. Check your internet connection or try again later.");
+    emit stateChanged();
+}
+void UpdateBackend::networkStateChanged(uint state){
+    m_networkState=state;
+    // NetworkManager states SITE (60) and GLOBAL (70) indicate a usable
+    // network route. The actual CheckNew request still determines success.
+    if(state>=60 && m_checkFailed && autoCheck() && !m_busy && !m_checking && !m_rebootRequired)
+        refresh();
+}
 void UpdateBackend::refresh() {
-    if(m_busy)return; m_error.clear();m_errorDetails.clear();m_status=tr("Checking for updates…");emit stateChanged();
-    call(path,iface,"CheckNew",{},[this](const QDBusMessage&r){
-        if(r.type()==QDBusMessage::ErrorMessage||r.arguments().isEmpty()){setError(r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());return;}
-        m_availableVersion=r.arguments().first().toString();
-        const auto now=QDateTime::currentDateTime();
-        m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
-        m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
-        if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");m_releaseNotes.clear();emit stateChanged();return;}
-        m_status=tr("A new version is available.");
-        call(path,iface,"Describe",{m_availableVersion,QVariant::fromValue(quint64(0))},[this](const QDBusMessage&d){
-            if(d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty()){setError(d.errorMessage());return;}
-            const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
-            const auto urls=j.value("changelogUrls").toArray();
-            if(!urls.isEmpty()){QUrl u(urls.first().toString());if(u.isValid()&&(u.scheme()=="https"||u.scheme()=="http"))m_releaseNotes=tr("Release notes: %1").arg(u.toString());}
-            emit stateChanged();
-        }); emit stateChanged();
+    if(m_busy||m_checking||m_rebootRequired)return;
+    m_checking=true;m_checkSucceeded=false;m_checkFailed=false;m_offline=false;
+    m_error.clear();m_errorDetails.clear();m_availableVersion.clear();m_releaseNotes.clear();
+    m_status=tr("Checking for updates…");emit stateChanged();
+    const auto check=[this]{
+        call(path,iface,"CheckNew",{},[this](const QDBusMessage&r){
+            if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
+            if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="s"||r.arguments().size()!=1){
+                setCheckError(m_networkState==10||m_networkState==20,
+                              r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());
+                return;
+            }
+            m_availableVersion=r.arguments().first().toString();
+            m_checking=false;m_checkSucceeded=true;
+            const auto now=QDateTime::currentDateTime();
+            m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
+            m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
+            m_settings.setValue("lastAvailableVersion",m_availableVersion);
+            if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");emit stateChanged();return;}
+            m_status=tr("A new version is available.");
+            const QString version=m_availableVersion;
+            call(path,iface,"Describe",{version,QVariant::fromValue(quint64(0))},[this,version](const QDBusMessage&d){
+                // Release notes are optional, and an outdated response must
+                // never replace the result of a more recent check.
+                if(m_checking||!m_checkSucceeded||m_availableVersion!=version||
+                   d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty())return;
+                const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
+                const auto urls=j.value("changelogUrls").toArray();
+                if(!urls.isEmpty()){QUrl u(urls.first().toString());if(u.isValid()&&(u.scheme()=="https"||u.scheme()=="http"))m_releaseNotes=tr("Release notes: %1").arg(u.toString());}
+                emit stateChanged();
+            }); emit stateChanged();
+        });
+    };
+    // Use NetworkManager's standard state, not a public ping endpoint.
+    // If NetworkManager is absent/unknown, let sysupdated attempt the check.
+    auto msg=QDBusMessage::createMethodCall("org.freedesktop.NetworkManager","/org/freedesktop/NetworkManager",
+        "org.freedesktop.DBus.Properties","Get");
+    msg.setArguments({"org.freedesktop.NetworkManager","State"});
+    auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,3000),this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,check]{
+        const auto reply=watcher->reply();watcher->deleteLater();
+        const uint state=reply.type()==QDBusMessage::ReplyMessage&&!reply.arguments().isEmpty()
+            ? reply.arguments().first().value<QDBusVariant>().variant().toUInt() : 0;
+        if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
+        m_networkState=state;
+        if(state==10||state==20){setCheckError(true);return;}
+        check();
     });
 }
 void UpdateBackend::installUpdate(){
-    if(m_busy||m_availableVersion.isEmpty())return;
+    if(m_busy||m_checking||!m_checkSucceeded||m_rebootRequired||m_availableVersion.isEmpty())return;
     QString reason;if(!batterySafe(&reason)){setError(reason);return;}
     m_recoveryAttempted=false;
     m_jobVersion=m_availableVersion;
@@ -275,7 +332,7 @@ void UpdateBackend::loadJob(){
     const QString savedPath=m_jobPath;
     call(manager,managerIface,"ListJobs",{},[this,savedPath](const QDBusMessage &reply){
         if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="a(tsuo)"){
-            m_busy=false;m_jobPath.clear();setError(tr("System update service unavailable."));return;
+            m_busy=false;m_jobPath.clear();setCheckError(false,tr("System update service unavailable."));return;
         }
         bool found=false;
         if(reply.type()!=QDBusMessage::ErrorMessage&&!reply.arguments().isEmpty()){
@@ -299,7 +356,7 @@ void UpdateBackend::loadJob(){
             m_busy=true;m_status=tr("An update is still running.");
             m_poll.start();pollJob();emit stateChanged();return;
         }
-        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();return;}
+        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();refresh();return;}
         // A missing job is not proof of a verified download.
         call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
@@ -308,7 +365,7 @@ void UpdateBackend::loadJob(){
                 m_rebootRequired=true;m_progress=100;m_status=tr("Update installed. Restart the system to finish.");
                 sendNotification(tr("Restart required"),m_status);
             } else {m_status=tr("The previous update job is no longer active.");}
-            m_jobPath.clear();m_busy=false;emit stateChanged();
+            m_jobPath.clear();m_busy=false;emit stateChanged();refresh();
         });
     });
 }
@@ -457,7 +514,7 @@ int UpdateBackend::backgroundCheck(){
     } else {
         auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
         const auto result=m_bus.call(check,QDBus::Block,45000);
-        if(result.type()==QDBusMessage::ErrorMessage||result.arguments().isEmpty())return 1;
+        if(result.type()!=QDBusMessage::ReplyMessage||result.signature()!="s"||result.arguments().size()!=1)return 1;
         version=result.arguments().first().toString();
         m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
         m_settings.setValue("lastAvailableVersion",version);
@@ -582,3 +639,4 @@ int UpdateBackend::backgroundCheck(){
     sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxupdate to install it.").arg(version));
     return 0;
 }
+

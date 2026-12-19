@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <TS version="2.1" language="ja">
  <context><name>UpdateBackend</name>
+  <message><source>No internet connection</source><translation>インターネットに接続されていません</translation></message>
+  <message><source>Update check failed</source><translation>更新の確認に失敗しました</translation></message>
+  <message><source>Update status unknown</source><translation>更新状態は不明です</translation></message>
+  <message><source>Connect your device to the internet and try again.</source><translation>デバイスをインターネットに接続して、もう一度お試しください。</translation></message>
+  <message><source>Could not check for updates. Check your internet connection or try again later.</source><translation>更新を確認できませんでした。インターネット接続を確認するか、後でもう一度お試しください。</translation></message>
   <message><source>Restart required</source><translation>再起動が必要です</translation></message>
   <message><source>The update is installed. Restart the system to use the new version.</source><translation>アップデートがインストールされました。新しいバージョンを使用するにはシステムを再起動してください。</translation></message>
   <message><source>Could not start update.</source><translation>アップデートを開始できませんでした。</translation></message>
@@ -115,3 +120,4 @@
   <message><source>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</source><translation>The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs.</translation></message>
 </context>
 </TS>
+

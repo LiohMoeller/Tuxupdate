@@ -4,6 +4,40 @@
 
 // The private test bus supplies either an empty job list or a D-Bus error.
 struct MonitorTest {
+    static int check() {
+        UpdateBackend backend;
+        int stage=0;
+        bool good=true, awaiting=false;
+        QTimer::singleShot(15000, [] { QCoreApplication::exit(2); });
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&] {
+            if(backend.checking()){awaiting=true;return;}
+            if(!awaiting)return;
+            awaiting=false;
+            if(stage==0){
+                good &= backend.checkTitle()=="No internet connection" && !backend.checkSucceeded()
+                    && !backend.updateAvailable() && backend.errorDetails().isEmpty() && backend.lastCheck().isEmpty();
+            }else if(stage==1){
+                good &= backend.checkSucceeded() && backend.availableVersion()=="20261220123456"
+                    && backend.errorString().isEmpty() && !backend.lastCheck().isEmpty();
+            }else if(stage==2){
+                good &= !backend.checkSucceeded() && !backend.updateAvailable()
+                    && backend.checkTitle()=="Update check failed" && backend.errorDetails().contains("Protocol error")
+                    && !backend.lastCheck().isEmpty();
+            }else{
+                good &= backend.checkSucceeded() && !backend.updateAvailable()
+                    && backend.errorString().isEmpty() && backend.errorDetails().isEmpty();
+                QCoreApplication::exit(good ? 0 : 1);
+                return;
+            }
+            const int next=++stage;
+            QTimer::singleShot(0,&backend,[&,next]{
+                if(next==1)backend.networkStateChanged(70);
+                else backend.refresh();
+            });
+        });
+        QTimer::singleShot(0,&backend,[&]{backend.refresh();backend.refresh();});
+        return QCoreApplication::exec();
+    }
     static int run() {
         UpdateBackend backend;
         backend.m_jobPath="/job/42";
@@ -30,5 +64,6 @@ int main(int argc,char **argv) {
     qputenv("XDG_CONFIG_HOME",config.path().toUtf8());
     QCoreApplication app(argc,argv);
     app.setOrganizationName("Test");
-    return MonitorTest::run();
+    return app.arguments().contains("--check-test") ? MonitorTest::check() : MonitorTest::run();
 }
+

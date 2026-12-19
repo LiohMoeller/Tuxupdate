@@ -66,9 +66,10 @@ Kirigami.ApplicationWindow {
             ColumnLayout {
                 spacing: Kirigami.Units.largeSpacing
                 Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
-                Kirigami.Icon { source: updateBackend.rebootRequired ? "system-reboot" : "system-software-update"; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 84; Layout.preferredHeight: 84 }
+                Kirigami.Icon { source: updateBackend.rebootRequired ? "system-reboot" : (!updateBackend.busy && !updateBackend.checking && !updateBackend.checkSucceeded) ? "dialog-information" : "system-software-update"; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 84; Layout.preferredHeight: 84 }
                 Label {
-                    text: updateBackend.rebootRequired ? qsTr("Update installed") : updateBackend.updateAvailable ? qsTr("An update is available") : updateBackend.busy ? updateBackend.status : qsTr("Your system is up to date")
+                    objectName: "updateHeadline"
+                    text: updateBackend.rebootRequired ? qsTr("Update installed") : updateBackend.busy ? updateBackend.status : updateBackend.checkTitle
                     font.pixelSize: Kirigami.Theme.defaultFont.pixelSize*1.3; font.weight: Font.DemiBold
                     wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true
                 }
@@ -91,9 +92,9 @@ Kirigami.ApplicationWindow {
                 Label { visible: !!updateBackend.errorString; text: updateBackend.errorString; color: Kirigami.Theme.negativeTextColor; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Label { visible: !!updateBackend.errorDetails; text: qsTranslate("UpdateBackend", "Technical details: %1").arg(updateBackend.errorDetails); color: Kirigami.Theme.disabledTextColor; font.pixelSize: Kirigami.Theme.defaultFont.pixelSize * 0.85; wrapMode: Text.Wrap; Layout.fillWidth: true }
                 Label { visible: !!updateBackend.releaseNotes; text: updateBackend.releaseNotes; wrapMode: Text.Wrap; Layout.fillWidth: true }
-                Button { visible: updateBackend.updateAvailable&&!updateBackend.busy; text: updateBackend.downloadReady ? qsTranslate("UpdateBackend", "Install update") : qsTr("Download and install"); icon.name: updateBackend.downloadReady ? "system-software-update" : "download"; Layout.fillWidth: true; onClicked: confirmDialog.open() }
+                Button { visible: updateBackend.updateAvailable&&updateBackend.checkSucceeded&&!updateBackend.busy&&!updateBackend.checking&&!updateBackend.rebootRequired; text: updateBackend.downloadReady ? qsTranslate("UpdateBackend", "Install update") : qsTr("Download and install"); icon.name: updateBackend.downloadReady ? "system-software-update" : "download"; Layout.fillWidth: true; onClicked: confirmDialog.open() }
                 Button { objectName: "restartButton"; visible: updateBackend.rebootRequired; text: qsTr("Restart now"); icon.name: "system-reboot"; Layout.fillWidth: true; onClicked: rebootDialog.open() }
-                Button { objectName: "checkButton"; visible: !updateBackend.busy&&!updateBackend.rebootRequired; text: qsTr("Check for updates"); icon.name: "view-refresh"; Layout.fillWidth: true; onClicked: updateBackend.refresh() }
+                Button { objectName: "checkButton"; visible: !updateBackend.busy&&!updateBackend.checking&&!updateBackend.rebootRequired; text: qsTr("Check for updates"); icon.name: "view-refresh"; Layout.fillWidth: true; onClicked: updateBackend.refresh() }
                 Label { text: updateBackend.lastCheck.length?qsTr("Last checked: %1").arg(updateBackend.lastCheck):""; color: Kirigami.Theme.disabledTextColor; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; Layout.fillWidth: true }
                 Item { Layout.fillHeight: true; Layout.minimumHeight: 12 }
             }
@@ -190,5 +191,5 @@ Kirigami.ApplicationWindow {
         subtitle: qsTr("The update is installed. Restart to start the new version.")
         standardButtons: Dialog.Ok|Dialog.Cancel; onAccepted: updateBackend.reboot()
     }
-    Component.onCompleted: updateBackend.refresh()
 }
+

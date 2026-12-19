@@ -15,6 +15,9 @@ class UpdateBackend final : public QObject {
     Q_PROPERTY(QString status READ status NOTIFY stateChanged)
     Q_PROPERTY(int progress READ progress NOTIFY stateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
+    Q_PROPERTY(bool checking READ checking NOTIFY stateChanged)
+    Q_PROPERTY(bool checkSucceeded READ checkSucceeded NOTIFY stateChanged)
+    Q_PROPERTY(QString checkTitle READ checkTitle NOTIFY stateChanged)
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY stateChanged)
     Q_PROPERTY(bool rebootRequired READ rebootRequired NOTIFY stateChanged)
     Q_PROPERTY(bool autoCheck READ autoCheck NOTIFY stateChanged)
@@ -34,6 +37,9 @@ public:
     QString status() const { return m_status; }
     int progress() const { return m_progress; }
     bool busy() const { return m_busy; }
+    bool checking() const { return m_checking; }
+    bool checkSucceeded() const { return m_checkSucceeded; }
+    QString checkTitle() const;
     bool updateAvailable() const { return !m_availableVersion.isEmpty(); }
     bool rebootRequired() const { return m_rebootRequired; }
     bool autoCheck() const { return m_settings.value("autoCheck",true).toBool(); }
@@ -58,6 +64,7 @@ public:
 signals:
     void stateChanged();
 private slots:
+    void networkStateChanged(uint state);
     void finishJob(quint64 id, const QDBusObjectPath &path, int status);
     void backgroundJobRemoved(quint64 id, const QDBusObjectPath &path, int status);
 private:
@@ -70,6 +77,7 @@ private:
     void startJob(const QString&);
     void pollJob();
     void setError(const QString&);
+    void setCheckError(bool offline, const QString &details = {});
     void sendNotification(const QString&, const QString&);
     bool batterySafe(QString *reason) const;
     void applyTimerState();
@@ -92,5 +100,8 @@ private:
     QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;
     QString m_lastCheck, m_releaseNotes, m_error, m_errorDetails;
     int m_progress = 0;
+    uint m_networkState = 0;
+    bool m_checking = false, m_checkSucceeded = false, m_checkFailed = false, m_offline = false;
     bool m_busy = false, m_rebootRequired = false, m_recoveryAttempted = false;
 };
+

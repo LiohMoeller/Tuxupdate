@@ -10,6 +10,11 @@ TestCase {
     QtObject {
         id: updateBackend
         property bool busy: true
+        property bool checking: false
+        property bool checkSucceeded: true
+        property string checkTitle: "The system is up to date."
+        property string errorDetails: ""
+        property bool autoRetry: false
         property bool rebootRequired: false
         property bool updateAvailable: true
         property bool downloadReady: false
@@ -27,6 +32,33 @@ TestCase {
         function refresh() {}
     }
     Main { id: app; width: 320; height: 480 }
+
+    function test_checkStates() {
+        const page = app.pageStack.get(0)
+        const headline = findChild(page, "updateHeadline")
+        const check = findChild(page, "checkButton")
+        const bar = findChild(page, "updateProgress")
+        updateBackend.busy = false
+        updateBackend.updateAvailable = false
+        updateBackend.rebootRequired = false
+        updateBackend.checkSucceeded = false
+        updateBackend.checkTitle = "Update status unknown"
+        compare(headline.text, "Update status unknown")
+        updateBackend.checking = true
+        updateBackend.checkTitle = "Checking for updates…"
+        compare(headline.text, "Checking for updates…")
+        verify(!check.visible && !bar.visible)
+        updateBackend.checking = false
+        updateBackend.checkTitle = "No internet connection"
+        compare(headline.text, "No internet connection")
+        verify(check.visible && !bar.visible)
+        updateBackend.checkTitle = "Update check failed"
+        compare(headline.text, "Update check failed")
+        updateBackend.checkSucceeded = true
+        updateBackend.checkTitle = "The system is up to date."
+        compare(headline.text, "The system is up to date.")
+        updateBackend.updateAvailable = true
+    }
 
     function test_layout_data() {
         return [
@@ -118,3 +150,4 @@ TestCase {
         compare(app.pageStack.currentItem.title, qsTranslate("Main", "System update"))
     }
 }
+

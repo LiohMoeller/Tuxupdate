@@ -1,3 +1,12 @@
+tuxupdate (0.1.0~alpha15) unstable; urgency=medium
+
+  * Distinguish offline and failed update checks from download or install failures.
+  * Require a successful check before showing the system as up to date.
+  * Retry failed foreground checks on reconnect when automatic checks are enabled.
+  * Add translations and regression coverage for offline and reconnect states.
+
+ -- Lioh Moeller <noreply@github.com>  Sat, 19 Dec 2026 21:20:00 +0100
+
 tuxupdate (0.1.0~alpha14) unstable; urgency=medium
 
   * Add opt-in systemd ResourceProvider support with per-user partial downloads.
@@ -102,3 +111,4 @@ tuxphone-update (0.1.0~alpha1) unstable; urgency=medium
   * Initial native Qt and Kirigami system update client.
 
  -- Lioh Moeller <noreply@github.com>  Tue, 15 Dec 2026 20:00:00 +0100
+
