@@ -1,8 +1,0 @@
-[Unit]
-Description=Prepare private OTA cache and expire abandoned transfers
-RequiresMountsFor=/home
-AssertPathIsMountPoint=/home
-
-[Service]
-Type=oneshot
-ExecStart=/usr/lib/tuxupdate/resume.py --maintain-tuxupdate-cache
