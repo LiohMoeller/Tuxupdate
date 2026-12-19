@@ -24,8 +24,10 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.server.requests.append(value)
         offset = int(value[6:-1]) if value and not self.server.ignore else 0
         if self.path == "/SHA256SUMS":
-            data = (hashlib.sha256(PAYLOAD).hexdigest() + "  test.usr.raw\n").encode()
-        elif self.path == "/test.usr.raw":
+            data = (hashlib.sha256(PAYLOAD).hexdigest() + "  test_123.usr.raw\n").encode()
+        elif self.path == "/SHA256SUMS.gpg":
+            data = self.server.signature
+        elif self.path == "/test_123.usr.raw":
             data = PAYLOAD
         else:
             self.send_error(404)
@@ -35,7 +37,10 @@ class Server(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {offset + self.server.bad}-{len(data)-1}/{len(data)}")
         self.send_header("Content-Length", str(len(data)-offset))
         self.end_headers()
-        self.wfile.write(data[offset:len(data)//2 if self.server.cut else None])
+        try:
+            self.wfile.write(data[offset:len(data)//2 if self.server.cut else None])
+        except (ConnectionResetError, BrokenPipeError):
+            pass
 
 
 class ProviderTest(unittest.TestCase):
@@ -44,11 +49,11 @@ class ProviderTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.cache = self.root / "cache"
-        self.srv = ServerHTTP = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
         self.srv.requests = []
         self.srv.ignore = self.srv.bad = self.srv.cut = False
-        self.base = f"http://127.0.0.1:{ServerHTTP.server_port}"
-        self.url = self.base + "/test.usr.raw"
+        self.base = f"http://127.0.0.1:{self.srv.server_port}"
+        self.url = self.base + "/test_123.usr.raw"
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
@@ -100,6 +105,23 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
         self.assertFalse(self.cache.exists())
 
+    def test_superseded(self):
+        self.interrupt()
+        other = self.cache / ("ota-" + "a"*64 + ".part")
+        other.write_bytes(b"old")
+        p.transfer(self.url, io.BytesIO(), self.cache)
+        self.assertFalse(other.exists())
+
+    def test_symlink(self):
+        self.cache.mkdir(mode=0o700)
+        victim = self.root / "unrelated"
+        victim.write_bytes(b"unchanged")
+        name = "ota-" + hashlib.sha256(self.url.encode()).hexdigest() + ".part"
+        (self.cache / name).symlink_to(victim)
+        with self.assertRaises(OSError):
+            p.transfer(self.url, io.BytesIO(), self.cache)
+        self.assertEqual(victim.read_bytes(), b"unchanged")
+
     def test_systemd(self):
         if not os.getenv("TEST_SYSTEMD_PROVIDER"):
             self.skipTest("requires Sid systemd-pull")
@@ -122,7 +144,7 @@ class ProviderTest(unittest.TestCase):
         self.interrupt()
         cmd = ["/usr/lib/systemd/systemd-pull", "raw", "--direct",
                "--verify=" + hashlib.sha256(PAYLOAD).hexdigest(),
-               f"provider:[{address}]/feed/test.usr.raw", str(target)]
+               f"provider:[{address}]/feed/test_123.usr.raw", str(target)]
         subprocess.run(cmd, check=True, timeout=45)
         self.assertEqual(target.read_bytes(), PAYLOAD)
         self.assertIn("bytes=1048576-", self.srv.requests)
@@ -131,3 +153,42 @@ class ProviderTest(unittest.TestCase):
         next(self.cache.glob("*.part")).write_bytes(b"corrupt")
         self.assertNotEqual(subprocess.run(cmd, timeout=45).returncode, 0)
         self.assertFalse(list(self.cache.glob("*.part")))
+
+        # Exercise the whole signed transfer in an isolated Debian CI container.
+        if os.getenv("GITHUB_ACTIONS") != "true" or not Path("/.dockerenv").exists():
+            self.skipTest("signed test requires disposable CI container")
+        key = Path("/etc/systemd/import-pubring.pgp")
+        if key.exists() or key.is_symlink():
+            self.fail("Will not replace an installed trust anchor")
+        gnupg = self.root / "gnupg"
+        gnupg.mkdir(mode=0o700)
+        gpg = ["gpg", "--batch", "--homedir", str(gnupg)]
+        subprocess.run(gpg + ["--passphrase", "", "--quick-gen-key",
+                              "Tuxupdate CI", "ed25519", "sign", "1d"], check=True)
+        manifest = (hashlib.sha256(PAYLOAD).hexdigest() + "  test_123.usr.raw\n").encode()
+        self.srv.signature = subprocess.check_output(gpg + ["--detach-sign", "-o", "-"], input=manifest)
+        key.parent.mkdir(parents=True, exist_ok=True)
+        with key.open("xb") as stream:
+            self.addCleanup(key.unlink)
+            stream.write(subprocess.check_output(gpg + ["--export"]))
+        defs = self.root / "definitions"
+        defs.mkdir()
+        dest = self.root / "target"
+        dest.mkdir()
+        (defs / "10-test.transfer").write_text(f"""[Transfer]
+Verify=yes
+[Source]
+Type=url-file
+Path=provider:[{address}]/feed
+MatchPattern=test_@v.usr.raw
+[Target]
+Type=regular-file
+Path={dest}
+MatchPattern=installed_@v.raw
+""")
+        update = ["/usr/lib/systemd/systemd-sysupdate", f"--definitions={defs}", "--no-pager"]
+        self.interrupt()
+        subprocess.run(update + ["update", "123"], check=True, timeout=60)
+        self.assertEqual((dest / "installed_123.raw").read_bytes(), PAYLOAD)
+        self.srv.signature = b"untrusted"
+        self.assertNotEqual(subprocess.run(update + ["list"], timeout=45).returncode, 0)

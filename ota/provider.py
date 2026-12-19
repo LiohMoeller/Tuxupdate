@@ -35,7 +35,7 @@ def drop_privileges():
             uid = int(subprocess.check_output(
                 ["loginctl", "show-session", output, "-p", "User", "--value"],
                 text=True, timeout=5))
-            if 1000 <= uid < 60000 or 60001 <= uid < 65534:
+            if 1000 <= uid < 65534:
                 candidate = pwd.getpwuid(uid)
                 if candidate.pw_dir.startswith("/home/"):
                     user = candidate
@@ -47,7 +47,7 @@ def drop_privileges():
     os.setuid(user.pw_uid)
     if os.geteuid() == 0:
         raise PermissionError("Cannot serve resources as root")
-    if home and home.is_dir() and home.stat().st_uid == os.getuid():
+    if home and home.is_dir() and home.stat().st_uid == os.getuid() and os.access(home, os.W_OK):
         return home / ".cache/tuxupdate"
     return None
 
@@ -82,7 +82,7 @@ def cache_file(cache, url):
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise PermissionError("Unsafe partial download")
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if info.st_size > LIMIT or time.time() - info.st_mtime > 86400:
@@ -122,7 +122,10 @@ def transfer(url, out, cache):
             announce(out, response.length)
             shutil.copyfileobj(response, out, BLOCK)
         return
-    path, part = cache_file(cache, url)
+    try:
+        path, part = cache_file(cache, url)
+    except PermissionError:
+        return transfer(url, out, None)
     with part:
         prune(cache, path)
         offset = part.seek(0, os.SEEK_END)
