@@ -302,7 +302,7 @@ void UpdateBackend::loadJob(){
         call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
             m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-            if(installed==m_jobVersion||(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion)){
+            if(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion&&installed==m_jobVersion){
                 m_rebootRequired=true;m_progress=100;m_status=tr("Update installed. Restart the system to finish.");
                 sendNotification(tr("Restart required"),m_status);
             } else {m_status=tr("The previous update job is no longer active.");}
@@ -316,7 +316,18 @@ void UpdateBackend::pollJob(){
     const auto current=m_jobPath;
     call(manager,managerIface,"ListJobs",{},[this,current](const QDBusMessage &r){
         m_pollPending=false;
-        if(current!=m_jobPath||r.signature()!="a(tsuo)")return;
+        if(current!=m_jobPath)return;
+        if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="a(tsuo)"){
+            if(++m_pollFailures<10)return;
+            m_pollFailures=0;
+            m_poll.stop();
+            // Keep persistent job metadata for loadJob(). No result means no Vacuum.
+            m_jobPath.clear();
+            m_busy=false;
+            setError(tr("System update service unavailable."));
+            return;
+        }
+        m_pollFailures=0;
         const auto a=r.arguments().first().value<QDBusArgument>();
         a.beginArray();
         bool found=false;
@@ -333,6 +344,7 @@ void UpdateBackend::pollJob(){
 void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     if(object.path()!=m_jobPath||m_backgroundLoop)return;
     m_poll.stop();
+    m_pollFailures=0;
     const auto phase=m_phase;
     if(status!=0&&phase=="Install"&&!m_recoveryAttempted){
         // A failed installation may leave a partially installed sysupdate target.
@@ -506,10 +518,16 @@ int UpdateBackend::backgroundCheck(){
     m_settings.sync();
     m_backgroundJobStatus=-1;
     QEventLoop loop;m_backgroundLoop=&loop;
+    int failures=0;
+    bool unknown=false;
     QTimer watchdog;
     connect(&watchdog,&QTimer::timeout,&loop,[&]{
         const auto reply=m_bus.call(list,QDBus::Block,5000);
-        if(reply.signature()!="a(tsuo)")return;
+        if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="a(tsuo)"){
+            if(++failures>=4){unknown=true;loop.quit();}
+            return;
+        }
+        failures=0;
         const auto a=reply.arguments().first().value<QDBusArgument>();
         a.beginArray();
         bool found=false;
@@ -525,6 +543,10 @@ int UpdateBackend::backgroundCheck(){
     loop.exec();
     m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
     m_backgroundLoop=nullptr;
+    if(unknown){
+        qWarning()<<"Tuxupdate lost job status; preserving job for reconciliation";
+        return 1;
+    }
     if(m_backgroundJobStatus!=0){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
         QString vacuumError;

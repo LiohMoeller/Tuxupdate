@@ -39,13 +39,16 @@ void SleepGuard::end()
     lease.clear();
 }
 
-static bool active(const QDBusConnection &bus)
+static bool active(const QDBusConnection &bus, int &failures)
 {
     auto msg = QDBusMessage::createMethodCall("org.freedesktop.sysupdate1",
         "/org/freedesktop/sysupdate1", "org.freedesktop.sysupdate1.Manager", "ListJobs");
     const auto reply = bus.call(msg, QDBus::Block, 5000);
-    if (reply.signature() != "a(tsuo)")
-        return reply.errorName() != "org.freedesktop.DBus.Error.ServiceUnknown" && bus.isConnected();
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != "a(tsuo)") {
+        // A crashed client must not inhibit sleep forever if sysupdated disappears.
+        return bus.isConnected() && ++failures < 10;
+    }
+    failures = 0;
     const auto a = reply.arguments().first().value<QDBusArgument>();
     a.beginArray();
     bool busy = false;
@@ -73,11 +76,11 @@ int SleepGuard::run(const QString &owner)
     if (!session.registerService(owner + ".Ready")) return 1;
     // The caller keeps its lease through CheckNew and phase transitions.
     // After disconnect, allow delayed job registration, then follow sysupdated.
-    int empty = 0;
+    int empty = 0, failures = 0;
     while (empty < 2) {
         QThread::msleep(500);
         if ((session.interface() && session.interface()->isServiceRegistered(owner).value())
-            || active(bus)) empty = 0;
+            || active(bus, failures)) empty = 0;
         else ++empty;
     }
     return 0;

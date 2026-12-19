@@ -85,6 +85,7 @@ private:
     bool m_submitting=false;
     void releaseSubmission();
     bool m_pollPending = false;
+    int m_pollFailures = 0;
     QTimer m_poll;
     QSettings m_settings;
     QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;

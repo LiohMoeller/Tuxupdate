@@ -15,6 +15,7 @@ ctx = GLib.MainContext.default()
 owner = 'ch.spacefun.Tuxupdate.gtest'
 jobs = []
 denied = False
+unavailable = False
 pipes = []
 
 class Login(dbus.service.Object):
@@ -32,6 +33,8 @@ class Login(dbus.service.Object):
 class Manager(dbus.service.Object):
     @dbus.service.method('org.freedesktop.sysupdate1.Manager', in_signature='', out_signature='a(tsuo)')
     def ListJobs(self):
+        if unavailable:
+            raise dbus.DBusException('Cannot query jobs')
         return jobs
 
 login = Login(bus, '/org/freedesktop/login1')
@@ -63,6 +66,24 @@ for phase in ('acquire','install','update'):
     pump(4, lambda: p.poll() is not None)
     assert p.poll() == 0 and os.read(read, 1) == b''
     os.close(read)
+# A short outage must preserve a real job. A persistent outage after
+# client exit must eventually release the logind file descriptor.
+p = start()
+read = pipes.pop()
+unavailable = True
+bus.release_name(owner)
+pump(2)
+assert not select.select([read], [], [], 0)[0]
+jobs[:] = [(1, 'acquire', 40, '/job/1')]
+unavailable = False
+pump(1.5)
+assert not select.select([read], [], [], 0)[0]
+unavailable = True
+pump(3.6)
+assert not select.select([read], [], [], 0)[0]
+pump(5, lambda: p.poll() is not None)
+assert p.poll() == 0 and os.read(read, 1) == b''
+os.close(read)
 denied = True
 assert start().poll() == 1
 assert not bus.name_has_owner(owner+'.Ready')
