@@ -31,8 +31,11 @@ class Login(dbus.service.Object):
         return fd
 
 class Manager(dbus.service.Object):
+    queries = 0
+
     @dbus.service.method('org.freedesktop.sysupdate1.Manager', in_signature='', out_signature='a(tsuo)')
     def ListJobs(self):
+        self.queries += 1
         if unavailable:
             raise dbus.DBusException('Cannot query jobs')
         return jobs
@@ -115,13 +118,20 @@ class Network(dbus.service.Object):
 
 class Target(dbus.service.Object):
     checks = 0
+    force_equal = False
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
     def CheckNew(self):
         self.checks += 1
+        if self.force_equal:
+            return '20261220123456'
         if self.checks in (2, 4, 5):
             raise dbus.DBusException('Protocol error')
-        return '20261220123456' if self.checks == 1 else ''
+        if self.checks == 1:
+            return '20261220123456'
+        if self.checks == 6:
+            return '20261220123456'  # equals the installed version injected by monitor-test
+        return ''
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='s')
     def Describe(self, version, flags):
@@ -134,3 +144,13 @@ p = subprocess.Popen(['build/monitor-test', '--background-check', '--check-test'
 pump(27, lambda: p.poll() is not None)
 assert p.poll() == 0, 'offline, reconnect, transient and persistent protocol errors, and fallback must work'
 assert network.queries == 7 and network.probes == 6 and target.checks == 6, 'manual checks must re-probe and protocol retries must be bounded'
+
+# An equal-version response is not an actionable update. The background
+# path must return successfully before ListJobs/Acquire or any download.
+before_jobs = manager.queries
+target.force_equal = True
+p = subprocess.Popen(['build/monitor-test', '--background-equal-test'])
+pump(5, lambda: p.poll() is not None)
+assert p.poll() == 0, 'equal installed version must be a successful no-op'
+assert manager.queries == before_jobs, 'equal installed version must not start a download job'
+target.force_equal = False
