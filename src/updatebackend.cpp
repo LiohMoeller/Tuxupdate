@@ -266,10 +266,9 @@ void UpdateBackend::checkNew(bool retryProtocol) {
         m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
         m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
         m_settings.setValue("lastAvailableVersion",m_availableVersion);
-        if(alreadyInstalled){
-            m_errorDetails=tr("systemd-sysupdated returned the already installed version %1. No download will be offered; the system update transfer detection needs correction.").arg(candidate);
-            qWarning().noquote()<<m_errorDetails;
-        }
+        if(alreadyInstalled)
+            qWarning()<<"Tuxupdate: systemd-sysupdated returned the already installed version"
+                      <<candidate<<"; no download will be offered. Check sysupdate transfer detection.";
         if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");emit stateChanged();return;}
         m_status=tr("A new version is available.");
         const QString version=m_availableVersion;
