@@ -1,14 +1,29 @@
 #include "updatebackend.h"
 #include <QCoreApplication>
 #include <QTemporaryDir>
+#include <cerrno>
 
 // The private test bus supplies either an empty job list or a D-Bus error.
 struct MonitorTest {
     static int check() {
         UpdateBackend backend;
         int stage=0;
-        bool good=true, awaiting=false;
-        QTimer::singleShot(15000, [] { QCoreApplication::exit(2); });
+        bool good=backend.autoRetry(), awaiting=false;
+        constexpr int delays[]={5,10,20,40,60};
+        for(int i=0;i<5;++i)good &= backend.retryDelay(i)==delays[i];
+        good &= backend.retryDelay(5)==0 && backend.retryDelay(-1)==0;
+        good &= backend.retryableDownloadFailure(-ECONNRESET)
+            && backend.retryableDownloadFailure(-ETIMEDOUT)
+            && !backend.retryableDownloadFailure(-EIO)
+            && !backend.retryableDownloadFailure(-ENOSPC)
+            && !backend.retryableDownloadFailure(-EBADMSG)
+            && !backend.retryableDownloadFailure(-EPROTO)
+            && !backend.retryableDownloadFailure(1);
+        backend.m_settings.setValue("autoRetry",false);
+        good &= !backend.autoRetry();
+        backend.m_settings.remove("autoRetry");
+        good &= backend.autoRetry();
+        QTimer::singleShot(25000, [] { QCoreApplication::exit(2); });
         QObject::connect(&backend,&UpdateBackend::stateChanged,[&] {
             if(backend.checking()){awaiting=true;return;}
             if(!awaiting)return;
@@ -20,6 +35,9 @@ struct MonitorTest {
                 good &= backend.checkSucceeded() && backend.availableVersion()=="20261220123456"
                     && backend.errorString().isEmpty() && !backend.lastCheck().isEmpty();
             }else if(stage==2){
+                good &= backend.checkSucceeded() && !backend.updateAvailable()
+                    && backend.errorString().isEmpty() && backend.errorDetails().isEmpty();
+            }else if(stage==3){
                 good &= !backend.checkSucceeded() && !backend.updateAvailable()
                     && backend.checkTitle()=="Update check failed" && backend.errorDetails().contains("Protocol error")
                     && !backend.lastCheck().isEmpty();
