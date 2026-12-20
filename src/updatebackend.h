@@ -45,7 +45,7 @@ public:
     bool autoCheck() const { return m_settings.value("autoCheck",true).toBool(); }
     bool notificationsEnabled() const { return m_settings.value("notificationsEnabled",true).toBool(); }
     bool autoDownload() const { return autoCheck() && m_settings.value("autoDownload",true).toBool(); }
-    bool autoRetry() const { return autoDownload() && m_settings.value("autoRetry",false).toBool(); }
+    bool autoRetry() const { return autoDownload() && m_settings.value("autoRetry",true).toBool(); }
     bool downloadOnMobile() const { return m_settings.value("downloadOnMobile",false).toBool(); }
     bool downloadReady() const { return !m_settings.value("downloadedVersion").toString().isEmpty() && m_settings.value("downloadedVersion").toString()==m_availableVersion; }
     QString lastCheck() const { return m_lastCheck; }
@@ -78,6 +78,16 @@ private:
     void pollJob();
     void setError(const QString&);
     void setCheckError(bool offline, const QString &details = {});
+    void beginCheck(bool manual);
+    void probeNetwork(bool active, bool retryProtocol);
+    void checkNew(bool retryProtocol);
+    static int retryDelay(int completed);
+    static bool retryableDownloadFailure(int status);
+    void clearDownloadRetry();
+    void waitForDownloadRetry(int delay);
+    void finishFailedDownload(int status);
+    int backgroundAttempt();
+    int m_downloadRetries = 0, m_retryNetworkWaits = 0, m_failedDownloadStatus = 0;
     void sendNotification(const QString&, const QString&);
     bool batterySafe(QString *reason) const;
     void applyTimerState();
