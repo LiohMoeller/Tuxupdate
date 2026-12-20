@@ -149,7 +149,7 @@ assert network.queries == 7 and network.probes == 6 and target.checks == 6, 'man
 # path must return successfully before ListJobs/Acquire or any download.
 before_jobs = manager.queries
 target.force_equal = True
-p = subprocess.Popen(['build/monitor-test', '--background-equal-test'])
+p = subprocess.Popen(['build/monitor-test', '--background-check', '--background-equal-test'])
 pump(5, lambda: p.poll() is not None)
 assert p.poll() == 0, 'equal installed version must be a successful no-op'
 assert manager.queries == before_jobs, 'equal installed version must not start a download job'
