@@ -258,12 +258,18 @@ void UpdateBackend::checkNew(bool retryProtocol) {
                           r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());
             return;
         }
-        m_availableVersion=r.arguments().first().toString();
+        const QString candidate=r.arguments().first().toString();
+        const bool alreadyInstalled=!candidate.isEmpty()&&candidate==m_installedVersion;
+        m_availableVersion=alreadyInstalled?QString():candidate;
         m_checking=false;m_checkSucceeded=true;
         const auto now=QDateTime::currentDateTime();
         m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
         m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
         m_settings.setValue("lastAvailableVersion",m_availableVersion);
+        if(alreadyInstalled){
+            m_errorDetails=tr("systemd-sysupdated returned the already installed version %1. No download will be offered; the system update transfer detection needs correction.").arg(candidate);
+            qWarning().noquote()<<m_errorDetails;
+        }
         if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");emit stateChanged();return;}
         m_status=tr("A new version is available.");
         const QString version=m_availableVersion;
@@ -641,8 +647,14 @@ int UpdateBackend::backgroundAttempt(){
     }
     const QString version=result.arguments().first().toString();
     m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
+    if(version.isEmpty()||version==m_installedVersion){
+        m_settings.setValue("lastAvailableVersion",QString());
+        clearDownloadRetry();
+        if(!version.isEmpty())
+            qWarning()<<"Tuxupdate background CheckNew returned the already installed version"<<version<<"; no download will be started";
+        return 0;
+    }
     m_settings.setValue("lastAvailableVersion",version);
-    if(version.isEmpty()){clearDownloadRetry();return 0;}
     if(m_settings.value("retryPending").toBool()){
         if(m_settings.value("retryVersion").toString()!=version)clearDownloadRetry();
         else if(const auto since=QDateTime::fromString(m_settings.value("retryWaitSince").toString(),Qt::ISODate);
