@@ -1,3 +1,15 @@
+tuxupdate (0.1.0~alpha16) unstable; urgency=medium
+
+  * Actively recheck NetworkManager connectivity on every manual update check.
+  * Retry a transient protocol error once with a fresh connectivity probe.
+  * Enable download retries by default, respecting existing disabled settings.
+  * Use bounded 5/10/20/40/60-second backoff for identified network errors.
+  * Release sleep protection between retries and stop on unknown or integrity errors.
+  * Preserve offline feedback, automatic reconnect and update integrity checks.
+  * Cover stale network state, bounded retries and unavailable probes on the test bus.
+
+ -- Lioh Moeller <noreply@github.com>  Sun, 20 Dec 2026 16:25:25 +0100
+
 tuxupdate (0.1.0~alpha15) unstable; urgency=medium
 
   * Distinguish offline and failed update checks from download or install failures.
