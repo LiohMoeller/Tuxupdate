@@ -17,6 +17,7 @@
 #include <QUrl>
 #include <QProcess>
 #include <QCoreApplication>
+#include <cerrno>
 static const QString service="org.freedesktop.sysupdate1";
 static const QString path="/org/freedesktop/sysupdate1/target/host";
 static const QString iface="org.freedesktop.sysupdate1.Target";
@@ -111,13 +112,13 @@ void UpdateBackend::applyTimerState(){
 }
 void UpdateBackend::setAutoCheck(bool enabled){
     m_settings.setValue("autoCheck",enabled);
-    if(!enabled){m_settings.setValue("autoDownload",false);m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);}
+    if(!enabled){m_settings.setValue("autoDownload",false);clearDownloadRetry();}
     applyTimerState();emit stateChanged();
 }
 void UpdateBackend::setAutoDownload(bool enabled){
     const bool active=autoCheck()&&enabled;
     m_settings.setValue("autoDownload",active);
-    if(!active){m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);}
+    if(!active){clearDownloadRetry();}
     if(active){
         m_settings.remove("lastCheck");
         QProcess::startDetached(QCoreApplication::applicationFilePath(),{"--background-check"});
@@ -130,11 +131,30 @@ void UpdateBackend::setDownloadOnMobile(bool enabled){
 void UpdateBackend::setAutoRetry(bool enabled){
     m_settings.setValue("autoRetry",enabled);
     if(!enabled){
-        m_settings.remove("retryPending");
-        m_settings.remove("retryCount");
-        applyRetryTimer(false);
+        clearDownloadRetry();
     }
     emit stateChanged();
+}
+// JobRemoved returns a negative errno or an opaque positive exit code.
+// A positive exit code (or generic I/O error) cannot safely distinguish
+// network failures from disk, signature or checksum failures.
+int UpdateBackend::retryDelay(int completed){
+    constexpr int delays[]={5,10,20,40,60};
+    return completed>=0&&completed<5 ? delays[completed] : 0;
+}
+bool UpdateBackend::retryableDownloadFailure(int status){
+    switch(status){
+    case -ECONNRESET: case -ECONNREFUSED: case -ECONNABORTED:
+    case -ETIMEDOUT: case -ENETDOWN: case -ENETUNREACH: case -EHOSTUNREACH:
+    case -EPIPE: return true;
+    default: return false;
+    }
+}
+void UpdateBackend::clearDownloadRetry(){
+    const bool pending=m_settings.value("retryPending").toBool();
+    m_settings.remove("retryPending");m_settings.remove("retryCount");m_settings.remove("retryVersion");m_settings.remove("retryWaitSince");
+    m_settings.sync();
+    if(pending)applyRetryTimer(false);
 }
 void UpdateBackend::applyRetryTimer(bool enabled){
     auto bus=QDBusConnection::sessionBus();
@@ -173,7 +193,8 @@ bool UpdateBackend::networkAllowsAutomaticDownload() const {
     for(const auto &connection:paths){
         const auto object=connection.path();
         const auto defaultRoute=property(object,"org.freedesktop.NetworkManager.Connection.Active","Default");
-        if(!defaultRoute.toBool())continue;
+        if(!defaultRoute.toBool() &&
+           !property(object,"org.freedesktop.NetworkManager.Connection.Active","Default6").toBool())continue;
         const auto type=property(object,"org.freedesktop.NetworkManager.Connection.Active","Type").toString();
         if(type=="802-11-wireless")return true;
         if(downloadOnMobile()&&(type=="gsm"||type=="cdma"))return true;
@@ -205,62 +226,98 @@ void UpdateBackend::networkStateChanged(uint state){
     // NetworkManager states SITE (60) and GLOBAL (70) indicate a usable
     // network route. The actual CheckNew request still determines success.
     if(state>=60 && m_checkFailed && autoCheck() && !m_busy && !m_checking && !m_rebootRequired)
-        refresh();
+        beginCheck(false);
 }
 void UpdateBackend::refresh() {
+    beginCheck(true);
+}
+void UpdateBackend::beginCheck(bool manual) {
     if(m_busy||m_checking||m_rebootRequired)return;
     m_checking=true;m_checkSucceeded=false;m_checkFailed=false;m_offline=false;
     m_error.clear();m_errorDetails.clear();m_availableVersion.clear();m_releaseNotes.clear();
     m_status=tr("Checking for updates…");emit stateChanged();
-    const auto check=[this]{
-        call(path,iface,"CheckNew",{},[this](const QDBusMessage&r){
-            if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
-            if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="s"||r.arguments().size()!=1){
-                setCheckError(m_networkState==10||m_networkState==20,
-                              r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());
+    probeNetwork(manual,manual);
+}
+void UpdateBackend::checkNew(bool retryProtocol) {
+    call(path,iface,"CheckNew",{},[this,retryProtocol](const QDBusMessage&r){
+        if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
+        if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="s"||r.arguments().size()!=1){
+            // A reconnect may precede recovery of the update transport.
+            // Retry a protocol error once, with a new connectivity probe.
+            const bool protocolError=r.type()==QDBusMessage::ErrorMessage &&
+                (r.errorMessage().contains("Protocol error",Qt::CaseInsensitive) ||
+                 r.errorName()=="System.Error.EPROTO");
+            if(retryProtocol && protocolError){
+                QTimer::singleShot(1000,this,[this]{
+                    if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
+                    probeNetwork(true,false);
+                });
                 return;
             }
-            m_availableVersion=r.arguments().first().toString();
-            m_checking=false;m_checkSucceeded=true;
-            const auto now=QDateTime::currentDateTime();
-            m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
-            m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
-            m_settings.setValue("lastAvailableVersion",m_availableVersion);
-            if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");emit stateChanged();return;}
-            m_status=tr("A new version is available.");
-            const QString version=m_availableVersion;
-            call(path,iface,"Describe",{version,QVariant::fromValue(quint64(0))},[this,version](const QDBusMessage&d){
-                // Release notes are optional, and an outdated response must
-                // never replace the result of a more recent check.
-                if(m_checking||!m_checkSucceeded||m_availableVersion!=version||
-                   d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty())return;
-                const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
-                const auto urls=j.value("changelogUrls").toArray();
-                if(!urls.isEmpty()){QUrl u(urls.first().toString());if(u.isValid()&&(u.scheme()=="https"||u.scheme()=="http"))m_releaseNotes=tr("Release notes: %1").arg(u.toString());}
-                emit stateChanged();
-            }); emit stateChanged();
+            setCheckError(m_networkState==10||m_networkState==20,
+                          r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());
+            return;
+        }
+        m_availableVersion=r.arguments().first().toString();
+        m_checking=false;m_checkSucceeded=true;
+        const auto now=QDateTime::currentDateTime();
+        m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
+        m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
+        m_settings.setValue("lastAvailableVersion",m_availableVersion);
+        if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");emit stateChanged();return;}
+        m_status=tr("A new version is available.");
+        const QString version=m_availableVersion;
+        call(path,iface,"Describe",{version,QVariant::fromValue(quint64(0))},[this,version](const QDBusMessage&d){
+            // Release notes are optional, and an outdated response must
+            // never replace the result of a more recent check.
+            if(m_checking||!m_checkSucceeded||m_availableVersion!=version||
+               d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty())return;
+            const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
+            const auto urls=j.value("changelogUrls").toArray();
+            if(!urls.isEmpty()){QUrl u(urls.first().toString());if(u.isValid()&&(u.scheme()=="https"||u.scheme()=="http"))m_releaseNotes=tr("Release notes: %1").arg(u.toString());}
+            emit stateChanged();
+        }); emit stateChanged();
+    });
+}
+void UpdateBackend::probeNetwork(bool active, bool retryProtocol) {
+    // An explicit click requests a fresh connectivity check rather than just
+    // reading the last known state. Never enable connectivity checks or add an
+    // external endpoint: NM uses its own configured policy. If unavailable,
+    // fall back to the State property and the real update service.
+    const QString nm="org.freedesktop.NetworkManager";
+    const QString nmPath="/org/freedesktop/NetworkManager";
+    const auto readState=[this,nm,nmPath,retryProtocol](uint connectivity){
+        auto msg=QDBusMessage::createMethodCall(nm,nmPath,"org.freedesktop.DBus.Properties","Get");
+        msg.setArguments({nm,"State"});
+        auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,3000),this);
+        connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,connectivity,retryProtocol]{
+            const auto reply=watcher->reply();watcher->deleteLater();
+            const uint state=reply.type()==QDBusMessage::ReplyMessage&&!reply.arguments().isEmpty()
+                ? reply.arguments().first().value<QDBusVariant>().variant().toUInt() : 0;
+            if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
+            // A fresh FULL connectivity result can precede the State update.
+            m_networkState=connectivity==4 ? 70 : state;
+            if(m_networkState==10||m_networkState==20){setCheckError(true);return;}
+            checkNew(retryProtocol);
         });
     };
-    // Use NetworkManager's standard state, not a public ping endpoint.
-    // If NetworkManager is absent/unknown, let sysupdated attempt the check.
-    auto msg=QDBusMessage::createMethodCall("org.freedesktop.NetworkManager","/org/freedesktop/NetworkManager",
-        "org.freedesktop.DBus.Properties","Get");
-    msg.setArguments({"org.freedesktop.NetworkManager","State"});
-    auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,3000),this);
-    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,check]{
+    if(!active){readState(0);return;}
+    auto msg=QDBusMessage::createMethodCall(nm,nmPath,nm,"CheckConnectivity");
+    auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,5000),this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,readState]{
         const auto reply=watcher->reply();watcher->deleteLater();
-        const uint state=reply.type()==QDBusMessage::ReplyMessage&&!reply.arguments().isEmpty()
-            ? reply.arguments().first().value<QDBusVariant>().variant().toUInt() : 0;
         if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
-        m_networkState=state;
-        if(state==10||state==20){setCheckError(true);return;}
-        check();
+        const uint connectivity=reply.type()==QDBusMessage::ReplyMessage&&reply.signature()=="u"&&reply.arguments().size()==1
+            ? reply.arguments().first().toUInt() : 0;
+        readState(connectivity);
     });
 }
 void UpdateBackend::installUpdate(){
     if(m_busy||m_checking||!m_checkSucceeded||m_rebootRequired||m_availableVersion.isEmpty())return;
     QString reason;if(!batterySafe(&reason)){setError(reason);return;}
     m_recoveryAttempted=false;
+    m_downloadRetries=0;m_retryNetworkWaits=0;
+    clearDownloadRetry();
     m_jobVersion=m_availableVersion;
     if(downloadReady()){startJob("Install");return;}
     startJob("Acquire");
@@ -356,7 +413,7 @@ void UpdateBackend::loadJob(){
             m_busy=true;m_status=tr("An update is still running.");
             m_poll.start();pollJob();emit stateChanged();return;
         }
-        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();refresh();return;}
+        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();beginCheck(false);return;}
         // A missing job is not proof of a verified download.
         call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
             const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
@@ -429,7 +486,11 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
         });
         return;
     }
-    if(status!=0||phase!="Acquire"){m_guard.end();releaseSubmission();}
+    if(status!=0||phase!="Acquire"){
+        m_guard.end();
+        // Keep the submission lock until failed acquisition cleanup completes.
+        if(status==0||phase!="Acquire")releaseSubmission();
+    }
     if(phase.startsWith("external-")){
         m_busy=false;m_jobPath.clear();
         m_status=tr("The previous update job is no longer active.");
@@ -438,16 +499,23 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     if(status!=0&&phase=="Acquire"){
         m_status=tr("Cleaning up incomplete download…");emit stateChanged();
         call(path,iface,"Vacuum",{},[this,status](const QDBusMessage &reply){
-            m_busy=false;m_jobPath.clear();
+            m_jobPath.clear();releaseSubmission();
             m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
             if(reply.type()==QDBusMessage::ErrorMessage){
+                m_busy=false;
                 m_errorDetails=reply.errorMessage();
                 m_error=tr("The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.");
-            }else{
-                m_errorDetails=tr("systemd-sysupdate job result: %1").arg(status);
-                m_error=tr("The download failed. Incomplete update data was cleaned up. You can safely try the download again.");
+                m_status=tr("Download could not be completed.");emit stateChanged();return;
             }
-            m_status=tr("Download could not be completed.");emit stateChanged();
+            m_settings.sync();
+            const int delay=retryDelay(m_downloadRetries);
+            if(autoRetry()&&retryableDownloadFailure(status)&&delay>0){
+                m_failedDownloadStatus=status;
+                m_retryNetworkWaits=0;
+                waitForDownloadRetry(delay);
+                return;
+            }
+            finishFailedDownload(status);
         });
         return;
     }
@@ -464,12 +532,41 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
         m_status=tr("Update ready to install");emit stateChanged();return;
     }m_settings.remove("jobPath");
-    if(phase=="Acquire"){m_settings.setValue("jobPhase","Install");startJob("Install");return;}
+    if(phase=="Acquire"){m_downloadRetries=0;m_settings.setValue("jobPhase","Install");startJob("Install");return;}
     m_busy=false;m_settings.remove("jobVersion");m_settings.remove("jobPhase");m_settings.remove("downloadedVersion");m_progress=100;m_rebootRequired=true;
     m_status=tr("Update installed. Restart the system to finish.");
     const QString version=m_settings.value("notifiedRebootVersion").toString();
     if(version!=m_jobVersion){sendNotification(tr("Update installed"),m_status);m_settings.setValue("notifiedRebootVersion",m_jobVersion);}
     emit stateChanged();
+}
+void UpdateBackend::finishFailedDownload(int status){
+    m_busy=false;
+    m_errorDetails=tr("systemd-sysupdate job result: %1").arg(status);
+    m_error=tr("The download failed. Incomplete update data was cleaned up. You can safely try the download again.");
+    m_status=tr("Download could not be completed.");emit stateChanged();
+}
+void UpdateBackend::waitForDownloadRetry(int delay){
+    // This timer holds neither a sleep inhibitor nor the submission lock.
+    m_busy=true;
+    m_status=tr("Download interrupted")+" ("+QString::number(m_downloadRetries+1)+"/5 · "+QString::number(delay)+" s)";
+    emit stateChanged();
+    QTimer::singleShot(delay*1000,this,[this]{
+        m_settings.sync();
+        if(!autoRetry()||m_rebootRequired){
+            finishFailedDownload(m_failedDownloadStatus);return;
+        }
+        if(!networkAllowsAutomaticDownload()){
+            // Do not consume a retry while the network is disallowed. Bound
+            // foreground waiting; the user can start a new attempt afterward.
+            if(++m_retryNetworkWaits>=5){finishFailedDownload(m_failedDownloadStatus);return;}
+            waitForDownloadRetry(60);return;
+        }
+        QString reason;
+        if(!batterySafe(&reason)){m_busy=false;setError(reason);return;}
+        ++m_downloadRetries;
+        m_error.clear();m_errorDetails.clear();
+        startJob("Acquire");
+    });
 }
 void UpdateBackend::releaseSubmission(){
     if(m_submitting)QDBusConnection::sessionBus().unregisterService("ch.spacefun.Tuxupdate.Submission");
@@ -501,16 +598,42 @@ void UpdateBackend::backgroundJobRemoved(quint64,const QDBusObjectPath &jobPath,
     m_backgroundLoop->quit();
 }
 int UpdateBackend::backgroundCheck(){
-    if(!autoCheck())return 0;
+    // Only one background retry sequence, including the wait intervals.
+    const QString owner="ch.spacefun.Tuxupdate.BackgroundRetry";
+    auto bus=QDBusConnection::sessionBus();
+    if(!bus.registerService(owner))return 0;
+    int result;
+    do {
+        result=backgroundAttempt();
+        // The local SleepGuard in backgroundAttempt has already been destroyed.
+        releaseSubmission();
+        if(result!=2)break;
+        m_settings.sync();
+        const int delay=retryDelay(m_settings.value("retryCount",0).toInt());
+        if(!autoRetry()||!delay){clearDownloadRetry();result=1;break;}
+        QEventLoop wait;
+        QTimer::singleShot(delay*1000,&wait,&QEventLoop::quit);
+        wait.exec();
+        m_settings.sync();
+        if(!autoRetry()||!m_settings.value("retryPending").toBool()){
+            clearDownloadRetry();result=1;break;
+        }
+    } while(true);
+    bus.unregisterService(owner);
+    return result;
+}
+int UpdateBackend::backgroundAttempt(){
+    m_settings.sync();
+    if(!autoCheck()){clearDownloadRetry();return 0;}
     if(m_settings.value("retryPending").toBool()&&!autoRetry()){
-        m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
+        clearDownloadRetry();return 0;
     }
     const auto last=QDateTime::fromString(m_settings.value("lastCheck").toString(),Qt::ISODate);
     QString version;
     if(last.isValid()&&last.secsTo(QDateTime::currentDateTime())<20*60*60){
         if(!autoDownload())return 0;
         version=m_settings.value("lastAvailableVersion").toString();
-        if(version.isEmpty())return 0;
+        if(version.isEmpty()){clearDownloadRetry();return 0;}
     } else {
         auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
         const auto result=m_bus.call(check,QDBus::Block,45000);
@@ -519,7 +642,16 @@ int UpdateBackend::backgroundCheck(){
         m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
         m_settings.setValue("lastAvailableVersion",version);
     }
-    if(version.isEmpty())return 0;
+    if(version.isEmpty()){clearDownloadRetry();return 0;}
+    if(m_settings.value("retryPending").toBool()){
+        if(m_settings.value("retryVersion").toString()!=version)clearDownloadRetry();
+        else if(const auto since=QDateTime::fromString(m_settings.value("retryWaitSince").toString(),Qt::ISODate);
+                since.isValid()&&since.secsTo(QDateTime::currentDateTime())>=30*60){
+            clearDownloadRetry();
+            sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
+            return 1;
+        }
+    }
     if(!autoDownload()){
         if(m_settings.value("notifiedVersion").toString()!=version){
             sendNotification(tr("System update available"),tr("Version %1 is ready to review. Open Tuxupdate.").arg(version));
@@ -530,7 +662,7 @@ int UpdateBackend::backgroundCheck(){
     // Also protect an external job discovered on a timer tick.
     auto running=QDBusMessage::createMethodCall(service,manager,managerIface,"ListJobs");
     const auto snapshot=m_bus.call(running,QDBus::Block,10000);
-    if(snapshot.signature()!="a(tsuo)")return 1;
+    if(snapshot.signature()!="a(tsuo)"){clearDownloadRetry();return 1;}
     const auto queue=snapshot.arguments().first().value<QDBusArgument>();
     queue.beginArray();
     bool existing=false;
@@ -545,18 +677,20 @@ int UpdateBackend::backgroundCheck(){
         return 0;
     }
     if(!networkAllowsAutomaticDownload())return 0;
-    if(m_settings.value("downloadedVersion").toString()==version){m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);return 0;}
-    // The background process exits on return, releasing this bus name.
-    if(!QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission"))return 0;
+    if(m_settings.value("downloadedVersion").toString()==version){clearDownloadRetry();return 0;}
+    // The wrapper releases this lock before each retry delay.
+    m_submitting=QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission");
+    if(!m_submitting)return 0;
     SleepGuard guard;
     if(!guard.begin()){
         sendNotification(tr("Automatic download failed"),tr("Could not prevent sleep during the update."));
         qWarning()<<tr("Could not prevent sleep during the update.");
+        clearDownloadRetry();
         return 1;
     }
     auto list=QDBusMessage::createMethodCall(service,manager,managerIface,"ListJobs");
     const auto jobs=m_bus.call(list,QDBus::Block,10000);
-    if(jobs.type()==QDBusMessage::ErrorMessage)return 1;
+    if(jobs.type()!=QDBusMessage::ReplyMessage||jobs.signature()!="a(tsuo)"){clearDownloadRetry();return 1;}
     if(!jobs.arguments().isEmpty()){
         const QDBusArgument array=jobs.arguments().first().value<QDBusArgument>();
         array.beginArray();
@@ -567,11 +701,24 @@ int UpdateBackend::backgroundCheck(){
         }
         array.endArray();
     }
+    m_settings.sync();
+    if(!autoDownload()||!networkAllowsAutomaticDownload())return 0;
+    if(m_settings.value("retryPending").toBool()){
+        const int count=m_settings.value("retryCount",0).toInt();
+        if(!autoRetry()||!retryDelay(count)){clearDownloadRetry();return 1;}
+        m_settings.setValue("retryCount",count+1);
+        m_settings.sync();
+    }
     m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
     auto acquire=QDBusMessage::createMethodCall(service,path,iface,"Acquire");
     acquire.setArguments({version,QVariant::fromValue(quint64(0))});
     const auto started=m_bus.call(acquire,QDBus::Block,30000);
-    if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3)return 1;
+    if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3){
+        m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
+        clearDownloadRetry();
+        sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
+        return 1;
+    }
     m_backgroundJobPath=started.arguments().at(2).value<QDBusObjectPath>().path();
     m_settings.setValue("jobPath",m_backgroundJobPath);
     m_settings.setValue("jobVersion",version);
@@ -606,36 +753,42 @@ int UpdateBackend::backgroundCheck(){
     m_backgroundLoop=nullptr;
     if(unknown){
         qWarning()<<"Tuxupdate lost job status; preserving job for reconciliation";
+        clearDownloadRetry();
         return 1;
     }
     if(m_backgroundJobStatus!=0){
+        guard.end();
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
         QString vacuumError;
         if(!vacuumIncomplete(&vacuumError)){
-            m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
+            clearDownloadRetry();
             sendNotification(tr("Download cleanup failed"),tr("The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs."));
             qWarning()<<"Tuxupdate Vacuum failed:"<<vacuumError;
             return 1;
         }
-        if(autoRetry()){
-            const bool wasRetry=m_settings.value("retryPending").toBool();
-            const int retriesDone=m_settings.value("retryCount",0).toInt()+(wasRetry?1:0);
-            if(retriesDone<3){
-                m_settings.setValue("retryPending",true);
-                m_settings.setValue("retryCount",retriesDone);
-                m_settings.sync();
+        m_settings.sync();
+        const int retriesDone=m_settings.value("retryCount",0).toInt();
+        if(autoRetry()&&retryableDownloadFailure(m_backgroundJobStatus)&&retryDelay(retriesDone)>0){
+            const bool first=!m_settings.value("retryPending").toBool();
+            m_settings.setValue("retryPending",true);
+            m_settings.setValue("retryVersion",version);
+            m_settings.setValue("retryWaitSince",QDateTime::currentDateTime().toString(Qt::ISODate));
+            m_settings.setValue("retryCount",retriesDone);
+            m_settings.sync();
+            if(first){
+                // The standard timer remains as a fallback when offline or suspended.
                 applyRetryTimer(true);
                 sendNotification(tr("Download interrupted"),tr("The download failed. Tuxupdate will retry automatically when the permitted network is available."));
-                return 1;
             }
+            return 2; // Run the bounded short backoff after releasing the guard.
         }
-        m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
+        clearDownloadRetry();
         sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
         return 1;
     }
     m_settings.setValue("downloadedVersion",version);
     m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-    m_settings.remove("retryPending");m_settings.remove("retryCount");applyRetryTimer(false);
+    clearDownloadRetry();
     sendNotification(tr("Update ready to install"),tr("Version %1 has been downloaded and verified. Open Tuxupdate to install it.").arg(version));
     return 0;
 }
