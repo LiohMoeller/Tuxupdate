@@ -44,7 +44,7 @@ struct MonitorTest {
             }else{
                 good &= backend.checkSucceeded() && !backend.updateAvailable()
                     && backend.errorString().isEmpty()
-                    && backend.errorDetails().contains("already installed version");
+                    && backend.errorDetails().isEmpty();
                 QCoreApplication::exit(good ? 0 : 1);
                 return;
             }
