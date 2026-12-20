@@ -97,12 +97,21 @@ assert not bus.name_has_owner(owner+'.Ready')
 # Exercise the real C++ check state machine on the private bus.
 class Network(dbus.service.Object):
     queries = 0
+    probes = 0
+
+    @dbus.service.method('org.freedesktop.NetworkManager', in_signature='', out_signature='u')
+    def CheckConnectivity(self):
+        self.probes += 1
+        if self.probes == 6:
+            # Missing or denied active probe must not prevent a check.
+            raise dbus.DBusException('Connectivity check unavailable')
+        return dbus.UInt32(1 if self.probes == 1 else 4)
 
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
     def Get(self, interface, name):
         assert (interface, name) == ('org.freedesktop.NetworkManager', 'State')
         self.queries += 1
-        return dbus.UInt32(20 if self.queries == 1 else 70)
+        return dbus.UInt32(20 if self.queries in (1, 3, 4) else 70)
 
 class Target(dbus.service.Object):
     checks = 0
@@ -110,7 +119,7 @@ class Target(dbus.service.Object):
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
     def CheckNew(self):
         self.checks += 1
-        if self.checks == 2:
+        if self.checks in (2, 4, 5):
             raise dbus.DBusException('Protocol error')
         return '20261220123456' if self.checks == 1 else ''
 
@@ -122,6 +131,6 @@ network = Network(bus, '/org/freedesktop/NetworkManager')
 target = Target(bus, '/org/freedesktop/sysupdate1/target/host')
 bus.request_name('org.freedesktop.NetworkManager')
 p = subprocess.Popen(['build/monitor-test', '--background-check', '--check-test'])
-pump(17, lambda: p.poll() is not None)
-assert p.poll() == 0, 'offline, reconnect, protocol error and successful check must have distinct states'
-assert network.queries == 4 and target.checks == 3, 'offline or duplicate check must not query CheckNew'
+pump(27, lambda: p.poll() is not None)
+assert p.poll() == 0, 'offline, reconnect, transient and persistent protocol errors, and fallback must work'
+assert network.queries == 7 and network.probes == 6 and target.checks == 6, 'manual checks must re-probe and protocol retries must be bounded'
