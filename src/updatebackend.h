@@ -40,7 +40,7 @@ public:
     bool checking() const { return m_checking; }
     bool checkSucceeded() const { return m_checkSucceeded; }
     QString checkTitle() const;
-    bool updateAvailable() const { return !m_availableVersion.isEmpty(); }
+    bool updateAvailable() const { return !m_availableVersion.isEmpty() && m_availableVersion != m_installedVersion; }
     bool rebootRequired() const { return m_rebootRequired; }
     bool autoCheck() const { return m_settings.value("autoCheck",true).toBool(); }
     bool notificationsEnabled() const { return m_settings.value("notificationsEnabled",true).toBool(); }
