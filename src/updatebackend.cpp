@@ -643,15 +643,6 @@ int UpdateBackend::backgroundAttempt(){
     m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
     m_settings.setValue("lastAvailableVersion",version);
     if(version.isEmpty()){clearDownloadRetry();return 0;}
-    } else {
-        auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
-        const auto result=m_bus.call(check,QDBus::Block,45000);
-        if(result.type()!=QDBusMessage::ReplyMessage||result.signature()!="s"||result.arguments().size()!=1)return 1;
-        version=result.arguments().first().toString();
-        m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
-        m_settings.setValue("lastAvailableVersion",version);
-    }
-    if(version.isEmpty()){clearDownloadRetry();return 0;}
     if(m_settings.value("retryPending").toBool()){
         if(m_settings.value("retryVersion").toString()!=version)clearDownloadRetry();
         else if(const auto since=QDateTime::fromString(m_settings.value("retryWaitSince").toString(),Qt::ISODate);
