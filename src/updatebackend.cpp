@@ -258,12 +258,17 @@ void UpdateBackend::checkNew(bool retryProtocol) {
                           r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());
             return;
         }
-        m_availableVersion=r.arguments().first().toString();
+        const QString candidate=r.arguments().first().toString();
+        const bool alreadyInstalled=!candidate.isEmpty()&&candidate==m_installedVersion;
+        m_availableVersion=alreadyInstalled?QString():candidate;
         m_checking=false;m_checkSucceeded=true;
         const auto now=QDateTime::currentDateTime();
         m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
         m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
         m_settings.setValue("lastAvailableVersion",m_availableVersion);
+        if(alreadyInstalled)
+            qWarning()<<"Tuxupdate: systemd-sysupdated returned the already installed version"
+                      <<candidate<<"; no download will be offered. Check sysupdate transfer detection.";
         if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");emit stateChanged();return;}
         m_status=tr("A new version is available.");
         const QString version=m_availableVersion;
@@ -628,21 +633,27 @@ int UpdateBackend::backgroundAttempt(){
     if(m_settings.value("retryPending").toBool()&&!autoRetry()){
         clearDownloadRetry();return 0;
     }
-    const auto last=QDateTime::fromString(m_settings.value("lastCheck").toString(),Qt::ISODate);
-    QString version;
-    if(last.isValid()&&last.secsTo(QDateTime::currentDateTime())<20*60*60){
-        if(!autoDownload())return 0;
-        version=m_settings.value("lastAvailableVersion").toString();
-        if(version.isEmpty()){clearDownloadRetry();return 0;}
-    } else {
-        auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
-        const auto result=m_bus.call(check,QDBus::Block,45000);
-        if(result.type()!=QDBusMessage::ReplyMessage||result.signature()!="s"||result.arguments().size()!=1)return 1;
-        version=result.arguments().first().toString();
-        m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
-        m_settings.setValue("lastAvailableVersion",version);
+    // A remembered candidate is not an authoritative update: it might
+    // already have been installed by another client or a previous boot.
+    // Always ask upstream sysupdated before beginning an automatic Acquire.
+    auto check=QDBusMessage::createMethodCall(service,path,iface,"CheckNew");
+    const auto result=m_bus.call(check,QDBus::Block,45000);
+    if(result.type()!=QDBusMessage::ReplyMessage||result.signature()!="s"||
+       result.arguments().size()!=1){
+        qWarning()<<"Tuxupdate background CheckNew failed:"
+                  <<result.errorName()<<result.errorMessage()<<result.signature();
+        return 1;
     }
-    if(version.isEmpty()){clearDownloadRetry();return 0;}
+    const QString version=result.arguments().first().toString();
+    m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
+    if(version.isEmpty()||version==m_installedVersion){
+        m_settings.setValue("lastAvailableVersion",QString());
+        clearDownloadRetry();
+        if(!version.isEmpty())
+            qWarning()<<"Tuxupdate background CheckNew returned the already installed version"<<version<<"; no download will be started";
+        return 0;
+    }
+    m_settings.setValue("lastAvailableVersion",version);
     if(m_settings.value("retryPending").toBool()){
         if(m_settings.value("retryVersion").toString()!=version)clearDownloadRetry();
         else if(const auto since=QDateTime::fromString(m_settings.value("retryWaitSince").toString(),Qt::ISODate);
@@ -715,6 +726,8 @@ int UpdateBackend::backgroundAttempt(){
     const auto started=m_bus.call(acquire,QDBus::Block,30000);
     if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3){
         m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
+        qWarning()<<"Tuxupdate background Acquire failed for"<<version<<":"
+                  <<started.errorName()<<started.errorMessage()<<started.signature();
         clearDownloadRetry();
         sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
         return 1;
