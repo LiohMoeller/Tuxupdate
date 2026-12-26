@@ -2,6 +2,8 @@
 """One socket-activated io.systemd.ResourceProvider transaction."""
 import fcntl
 import hashlib
+import http.client
+import errno
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,7 @@ import urllib.request
 BLOCK = 256 * 1024
 LIMIT = 4 * 1024**3
 RESERVE = 1024**3
+STREAM_RETRIES = 3
 METHOD = "io.systemd.ResourceProvider.AcquireResource"
 PART = re.compile(r"ota-[a-f0-9]{64}\.part")
 
@@ -59,10 +62,12 @@ class Redirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_url(url, offset):
+def open_url(url, offset, validator=None):
     headers = {"Accept-Encoding": "identity"}
-    if offset:
+    if offset or validator:
         headers["Range"] = f"bytes={offset}-"
+        if validator:
+            headers["If-Range"] = validator
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), Redirect()).open(
         urllib.request.Request(url, headers=headers), timeout=45)
 
@@ -113,14 +118,112 @@ def prune(cache, keep=None):
             continue
 
 
+def strong_etag(response):
+    value = response.headers.get("ETag", "")
+    return value if re.fullmatch(r'"[!#-~\x80-\xff]*"', value) else None
+
+
+def identity_encoding(response):
+    if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+        raise ValueError("Unexpected Content-Encoding")
+
+
+def network_failure(error):
+    # Only errors from the HTTP open/read boundary reach this classifier.
+    # HTTP status, certificate, data validation and local I/O errors are not retries.
+    if isinstance(error, urllib.error.HTTPError):
+        return False
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return (isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead,
+                               http.client.RemoteDisconnected)) or
+            isinstance(error, OSError) and error.errno in {
+                errno.ECONNRESET, errno.ECONNABORTED, errno.ETIMEDOUT,
+                errno.ECONNREFUSED, errno.ENETDOWN, errno.ENETUNREACH,
+                errno.EHOSTUNREACH, errno.EPIPE})
+
+
+def check_range(response, offset, size, validator):
+    identity_encoding(response)
+    if (response.status != 206 or response.length != size - offset or
+            response.headers.get("Content-Range") != f"bytes {offset}-{size-1}/{size}" or
+            strong_etag(response) != validator):
+        raise ValueError("Inconsistent resumed HTTP resource")
+
+
+def stream_image(url, response, out, size, offset=0, part=None, path=None):
+    """Continue one announced stream from exactly the last delivered byte."""
+    validator = strong_etag(response)
+    retries = 0
+    while offset < size:
+        try:
+            while offset < size:
+                try:
+                    chunk = response.read1(min(size - offset, BLOCK))
+                except (OSError, http.client.HTTPException) as error:
+                    if not network_failure(error):
+                        raise
+                    failure = error
+                    break
+                if not chunk:
+                    failure = OSError("Truncated download")
+                    break
+                if len(chunk) > size - offset:
+                    raise ValueError("Unexpected payload length")
+                # Disk/output errors MUST NOT enter HTTP recovery.
+                if part is not None:
+                    part.write(chunk)
+                    part.flush()
+                    if offset + len(chunk) == size:
+                        # Native systemd verifies the whole stream, including its cached prefix.
+                        path.unlink(missing_ok=True)
+                out.write(chunk)
+                offset += len(chunk)
+        finally:
+            response.close()
+        if offset == size:
+            return
+        if not validator or retries >= STREAM_RETRIES:
+            raise failure
+        while retries < STREAM_RETRIES:
+            retries += 1
+            print(f"Resuming interrupted OTA stream at byte {offset} "
+                  f"(attempt {retries}/{STREAM_RETRIES})", file=sys.stderr, flush=True)
+            time.sleep(2 ** (retries - 1))
+            try:
+                response = open_url(url, offset, validator)
+            except urllib.error.HTTPError as error:
+                # After announce, never let serve() append a Varlink 404 to binary data.
+                error.close()
+                raise ValueError(f"Resume HTTP status {error.code}") from error
+            except (OSError, http.client.HTTPException) as error:
+                if not network_failure(error):
+                    raise
+                failure = error
+                continue
+            try:
+                check_range(response, offset, size, validator)
+            except BaseException:
+                response.close()
+                raise
+            break
+        else:
+            raise failure
+
+
 def transfer(url, out, cache):
     # Only the large immutable root image is cached. Never replay metadata.
-    if not cache or not url.endswith((".usr.raw.xz", ".usr.raw")):
+    image = url.endswith((".usr.raw.xz", ".usr.raw"))
+    if not cache or not image:
         with open_url(url, 0) as response:
             if response.status != 200:
                 raise ValueError("Unexpected response")
+            identity_encoding(response)
             announce(out, response.length)
-            shutil.copyfileobj(response, out, BLOCK)
+            if image and response.length is not None:
+                stream_image(url, response, out, response.length)
+            else:
+                shutil.copyfileobj(response, out, BLOCK)
         return
     try:
         path, part = cache_file(cache, url)
@@ -137,6 +240,7 @@ def transfer(url, out, cache):
             error.close()
             response = open_url(url, 0)
         with response:
+            identity_encoding(response)
             if response.status == 200:
                 part.seek(0)
                 part.truncate()
@@ -166,18 +270,7 @@ def transfer(url, out, cache):
                     raise OSError("Partial file truncated")
                 out.write(chunk)
                 remaining -= len(chunk)
-            while length:
-                chunk = response.read1(min(length, BLOCK))
-                if not chunk:
-                    raise OSError("Truncated download")
-                part.write(chunk)
-                part.flush()
-                length -= len(chunk)
-                if not length:
-                    # systemd checks the complete stream against the signed manifest.
-                    # Discard even when a corrupt prefix causes verification failure.
-                    path.unlink(missing_ok=True)
-                out.write(chunk)
+            stream_image(url, response, out, size, offset, part, path)
             out.flush()
 
 

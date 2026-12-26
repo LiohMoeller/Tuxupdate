@@ -22,7 +22,9 @@ class Server(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         value = self.headers.get("Range")
         self.server.requests.append(value)
-        offset = int(value[6:-1]) if value and not self.server.ignore else 0
+        self.server.validators.append(self.headers.get("If-Range"))
+        resumed = bool(value and not self.server.ignore)
+        offset = int(value[6:-1]) if resumed else 0
         if self.path == "/SHA256SUMS":
             data = (hashlib.sha256(PAYLOAD).hexdigest() + "  test_123.usr.raw\n").encode()
         elif self.path == "/SHA256SUMS.gpg":
@@ -32,13 +34,22 @@ class Server(http.server.BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
-        self.send_response(206 if offset else 200)
-        if offset:
+        self.send_response(206 if resumed else 200)
+        if resumed:
             self.send_header("Content-Range", f"bytes {offset + self.server.bad}-{len(data)-1}/{len(data)}")
+        if self.server.etag is not None:
+            self.send_header("ETag", ('"changed"' if resumed and self.server.changed else self.server.etag))
         self.send_header("Content-Length", str(len(data)-offset))
         self.end_headers()
         try:
-            self.wfile.write(data[offset:len(data)//2 if self.server.cut else None])
+            # Only interrupt the image, never the signed metadata fetched
+            # before it by systemd-sysupdate.
+            is_image = self.path == "/test_123.usr.raw"
+            cut = is_image and (self.server.cut or self.server.cut_count > 0)
+            if is_image and self.server.cut_count:
+                self.server.cut_count -= 1
+            cutoff = self.server.cut_at if self.server.cut_at is not None else len(data)//2
+            self.wfile.write(data[offset:cutoff if cut else None])
         except (ConnectionResetError, BrokenPipeError):
             pass
 
@@ -51,6 +62,14 @@ class ProviderTest(unittest.TestCase):
         self.cache = self.root / "cache"
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
         self.srv.requests = []
+        self.srv.validators = []
+        self.srv.etag = '"original"'
+        self.srv.changed = False
+        self.srv.cut_count = 0
+        self.srv.cut_at = None
+        pause = patch.object(p.time, "sleep")
+        pause.start()
+        self.addCleanup(pause.stop)
         self.srv.ignore = self.srv.bad = self.srv.cut = False
         self.base = f"http://127.0.0.1:{self.srv.server_port}"
         self.url = self.base + "/test_123.usr.raw"
@@ -65,6 +84,81 @@ class ProviderTest(unittest.TestCase):
         self.srv.cut = False
         self.assertEqual(next(self.cache.glob("*.part")).stat().st_size, len(PAYLOAD)//2)
 
+    def test_in_stream_resume(self):
+        self.srv.cut_count = 1
+        out = io.BytesIO()
+        p.transfer(self.url, out, self.cache)
+        header, body = out.getvalue().split(b"\0", 1)
+        self.assertEqual(json.loads(header), {"parameters": {"size": len(PAYLOAD)}})
+        self.assertEqual(body, PAYLOAD)
+        self.assertEqual(self.srv.requests, [None, "bytes=1048576-"])
+        self.assertEqual(self.srv.validators, [None, '"original"'])
+        self.assertFalse(list(self.cache.glob("*.part")))
+
+    def test_cached_resume_near_end(self):
+        self.interrupt()
+        self.srv.requests.clear()
+        self.srv.cut_at = len(PAYLOAD) - 9404
+        self.srv.cut_count = 1
+        out = io.BytesIO()
+        p.transfer(self.url, out, self.cache)
+        self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
+        self.assertEqual(self.srv.requests, ["bytes=1048576-", f"bytes={self.srv.cut_at}-"])
+        self.assertFalse(list(self.cache.glob("*.part")))
+
+    def test_resume_without_cache(self):
+        self.srv.cut_count = 1
+        out = io.BytesIO()
+        p.transfer(self.url, out, None)
+        self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
+        self.assertEqual(self.srv.requests, [None, "bytes=1048576-"])
+
+    def test_resume_failure_preserves_cache(self):
+        for attr in ("ignore", "bad", "changed"):
+            with self.subTest(attr=attr):
+                self.srv.requests.clear()
+                self.srv.cut_count = 1
+                setattr(self.srv, attr, True)
+                out = io.BytesIO()
+                with self.assertRaises(ValueError):
+                    p.transfer(self.url, out, self.cache)
+                self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD[:1048576])
+                self.assertEqual(self.srv.requests, [None, "bytes=1048576-"])
+                part = next(self.cache.glob("*.part"))
+                self.assertEqual(part.read_bytes(), PAYLOAD[:1048576])
+                part.unlink()
+                setattr(self.srv, attr, False)
+
+    def test_retry_budget(self):
+        self.srv.cut = True
+        out = io.BytesIO()
+        with self.assertRaises(OSError):
+            p.transfer(self.url, out, self.cache)
+        self.assertEqual(self.srv.requests, [None] + ["bytes=1048576-"] * p.STREAM_RETRIES)
+        self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD[:1048576])
+        self.assertEqual(next(self.cache.glob("*.part")).read_bytes(), PAYLOAD[:1048576])
+
+    def test_no_validator_no_retry(self):
+        for validator in (None, 'W/"weak"'):
+            with self.subTest(validator=validator):
+                self.srv.requests.clear()
+                self.srv.etag = validator
+                self.srv.cut_count = 1
+                with self.assertRaises(OSError):
+                    p.transfer(self.url, io.BytesIO(), self.cache)
+                self.assertEqual(self.srv.requests, [None])
+                next(self.cache.glob("*.part")).unlink()
+
+    def test_output_failure_no_retry(self):
+        class BrokenOutput(io.BytesIO):
+            def write(self, data):
+                if len(data) > 100:
+                    raise BrokenPipeError("consumer closed")
+                return super().write(data)
+        with self.assertRaises(BrokenPipeError):
+            p.transfer(self.url, BrokenOutput(), self.cache)
+        self.assertEqual(self.srv.requests, [None])
+
     def test_resume(self):
         self.interrupt()
         out = io.BytesIO()
@@ -74,8 +168,13 @@ class ProviderTest(unittest.TestCase):
         self.assertFalse(list(self.cache.glob("*.part")))
 
     def test_no_range(self):
+        self.interrupt()
         self.srv.ignore = True
-        self.test_resume()
+        out = io.BytesIO()
+        p.transfer(self.url, out, self.cache)
+        self.assertEqual(self.srv.requests[-1], "bytes=1048576-")
+        self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
+        self.assertFalse(list(self.cache.glob("*.part")))
 
     def test_bad_range(self):
         self.interrupt()
@@ -153,6 +252,14 @@ class ProviderTest(unittest.TestCase):
         next(self.cache.glob("*.part")).write_bytes(b"corrupt")
         self.assertNotEqual(subprocess.run(cmd, timeout=45).returncode, 0)
         self.assertFalse(list(self.cache.glob("*.part")))
+        target.unlink(missing_ok=True)
+        self.srv.requests.clear()
+        self.srv.validators.clear()
+        self.srv.cut_count = 1
+        subprocess.run(cmd, check=True, timeout=45)
+        self.assertEqual(target.read_bytes(), PAYLOAD)
+        self.assertIn("bytes=1048576-", self.srv.requests)
+        self.assertIn('"original"', self.srv.validators)
 
         # Exercise the whole signed transfer in an isolated Debian CI container.
         if os.getenv("GITHUB_ACTIONS") != "true" or not Path("/.dockerenv").exists():
@@ -190,5 +297,13 @@ MatchPattern=installed_@v.raw
         self.interrupt()
         subprocess.run(update + ["update", "123"], check=True, timeout=60)
         self.assertEqual((dest / "installed_123.raw").read_bytes(), PAYLOAD)
+        (dest / "installed_123.raw").unlink()
+        self.srv.requests.clear()
+        self.srv.validators.clear()
+        self.srv.cut_count = 1
+        subprocess.run(update + ["update", "123"], check=True, timeout=60)
+        self.assertEqual((dest / "installed_123.raw").read_bytes(), PAYLOAD)
+        self.assertIn("bytes=1048576-", self.srv.requests)
+        self.assertIn('"original"', self.srv.validators)
         self.srv.signature = b"untrusted"
         self.assertNotEqual(subprocess.run(update + ["list"], timeout=45).returncode, 0)
