@@ -55,7 +55,7 @@ static bool active(const QDBusConnection &bus, int &failures)
     while (!a.atEnd()) {
         quint64 id; QString type; quint32 progress; QDBusObjectPath object;
         a.beginStructure(); a >> id >> type >> progress >> object; a.endStructure();
-        busy |= type == "acquire" || type == "install" || type == "update";
+        busy |= type == "acquire" || type == "install" || type == "update" || type == "vacuum";
     }
     a.endArray();
     return busy;

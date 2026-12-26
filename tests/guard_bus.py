@@ -1,5 +1,6 @@
 """Run under dbus-run-session, with a private mock system bus."""
 import os
+import json
 import select
 import subprocess
 import time
@@ -57,7 +58,7 @@ def start():
     pump(5, lambda: p.poll() is not None or bus.name_has_owner(owner+'.Ready'))
     return p
 
-for phase in ('acquire','install','update'):
+for phase in ('acquire','install','update','vacuum'):
     p = start()
     assert p.poll() is None and bus.name_has_owner(owner+'.Ready')
     read = pipes.pop()
@@ -119,10 +120,19 @@ class Network(dbus.service.Object):
 class Target(dbus.service.Object):
     checks = 0
     force_equal = False
+    local_state = None
+    descriptions = 0
+    vacuums = 0
+    recovery_mode = False
+    refuse_vacuum = False
+    recovery_vacuums = 0
+    change_before_vacuum = False
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
     def CheckNew(self):
         self.checks += 1
+        if self.recovery_mode:
+            return '20261226220551' if self.change_before_vacuum or self.vacuums > self.recovery_vacuums else '20261225220551'
         if self.force_equal:
             return '20261220123456'
         if self.checks in (2, 4, 5):
@@ -133,9 +143,24 @@ class Target(dbus.service.Object):
             return '20261220123456'  # equals the installed version injected by monitor-test
         return ''
 
+    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='uu')
+    def Vacuum(self):
+        self.vacuums += 1
+        if self.refuse_vacuum:
+            raise dbus.DBusException('Denied')
+        return (1, 0)
+
+    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
+    def GetVersion(self):
+        return '20261225220551'
+
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='s')
     def Describe(self, version, flags):
-        return '{}'
+        if self.local_state is None:
+            return '{}'
+        assert version == '20261225220551' and flags == 1, 'reconcile offline exact version'
+        self.descriptions += 1
+        return json.dumps(self.local_state)
 
 network = Network(bus, '/org/freedesktop/NetworkManager')
 target = Target(bus, '/org/freedesktop/sysupdate1/target/host')
@@ -154,3 +179,70 @@ pump(5, lambda: p.poll() is not None)
 assert p.poll() == 0, 'equal installed version must be a successful no-op'
 assert manager.queries == before_jobs, 'equal installed version must not start a download job'
 target.force_equal = False
+
+# GetVersion can return a partially acquired/pending version, not a bootable
+# installed image. Check the exact real C++ reconciliation against the bus.
+complete = dict(version='20261225220551', installed=True, pending=False,
+                partial=False, incomplete=False, obsolete=False, protected=False)
+for state, active, expected in (
+    (dict(complete, partial=True), [], False),
+    (dict(complete, partial=True, pending=True), [], False),
+    (dict(complete, pending=True), [], False),
+    (dict(complete, incomplete=True), [], False),
+    (dict(complete, version='different'), [], False),
+    (dict(complete, partial='false'), [], False),
+    ({}, [], False),
+    (complete, [(1, 'vacuum', 10, '/job/1')], False),
+    (complete, [(1, 'install', 10, '/job/1')], False),
+    (complete, [], True),
+):
+    target.local_state = state
+    jobs[:] = active
+    before = target.descriptions
+    args = ['build/monitor-test', '--background-check', '--reboot-check']
+    if expected: args.append('--expect-reboot')
+    p = subprocess.Popen(args)
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0, f'unsafe reboot state {state!r} active={active!r}'
+    assert target.descriptions == before + (0 if active else 1)
+jobs.clear()
+
+# Confirm actual backend never vacuums without authoritative partial state,
+# an idle native job list, and the one-shot recovery budget. Mock a changed
+# candidate after Vacuum so the real client must not submit Acquire/Install.
+target.recovery_mode = True
+partial = dict(complete, partial=True)
+for state, active, already, deny, expected_vacuums in (
+    (partial, [], False, False, 1),
+    (partial, [], False, True, 1),
+    (partial, [], True, False, 0),
+    (partial, [(1, 'acquire', 10, '/job/1')], False, False, 0),
+    (partial, [(1, 'vacuum', 10, '/job/1')], False, False, 0),
+    (dict(partial, protected=True), [], False, False, 0),
+    (dict(partial, incomplete=True), [], False, False, 0),
+    (dict(complete, partial='true'), [], False, False, 0),
+    ({}, [], False, False, 0),
+):
+    target.local_state = state
+    target.refuse_vacuum = deny
+    jobs[:] = active
+    before = target.vacuums
+    target.recovery_vacuums = before
+    args = ['build/monitor-test','--background-check','--cleanup-check']
+    if already: args.append('--already-recovered')
+    p = subprocess.Popen(args)
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0, f'cleanup state {state!r}, active={active!r}, already={already}, denied={deny}'
+    assert target.vacuums-before == expected_vacuums, 'unexpected Vacuum call'
+jobs.clear()
+
+# A newer feed candidate before cleanup means the previously observed partial
+# is stale; do not run global Vacuum for that stale version.
+target.local_state = partial
+target.refuse_vacuum = False
+target.change_before_vacuum = True
+before = target.vacuums
+target.recovery_vacuums = before
+p = subprocess.Popen(['build/monitor-test','--background-check','--cleanup-check'])
+pump(11, lambda: p.poll() is not None)
+assert p.poll() == 0 and target.vacuums == before

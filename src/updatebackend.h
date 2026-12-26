@@ -47,7 +47,7 @@ public:
     bool autoDownload() const { return autoCheck() && m_settings.value("autoDownload",true).toBool(); }
     bool autoRetry() const { return autoDownload() && m_settings.value("autoRetry",true).toBool(); }
     bool downloadOnMobile() const { return m_settings.value("downloadOnMobile",false).toBool(); }
-    bool downloadReady() const { return !m_settings.value("downloadedVersion").toString().isEmpty() && m_settings.value("downloadedVersion").toString()==m_availableVersion; }
+    bool downloadReady() const { return !m_verifiedDownloadVersion.isEmpty() && m_verifiedDownloadVersion==m_availableVersion; }
     QString lastCheck() const { return m_lastCheck; }
     QString releaseNotes() const { return m_releaseNotes; }
     QString errorString() const { return m_error; }
@@ -73,7 +73,14 @@ private:
     void call(const QString&, const QString&, const QString&, const QList<QVariant>&, ReplyHandler);
     void loadInstalledVersion();
     void loadJob();
-    void checkPendingReboot();
+    enum class VersionState { Unknown, Available, Partial, Pending, Installed };
+    static VersionState describeState(const QDBusMessage&,const QString&);
+    static bool jobsIdle(const QDBusMessage&);
+    void describeLocal(const QString&, std::function<void(VersionState)>);
+    void checkPendingReboot(std::function<void()> done={});
+    void prepareJob(const QString&);
+    void recoverPartial(const QString&);
+    void submitJob(const QString&);
     void startJob(const QString&);
     void pollJob();
     void setError(const QString&);
@@ -107,7 +114,7 @@ private:
     int m_pollFailures = 0;
     QTimer m_poll;
     QSettings m_settings;
-    QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion;
+    QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion, m_verifiedDownloadVersion;
     QString m_lastCheck, m_releaseNotes, m_error, m_errorDetails;
     int m_progress = 0;
     uint m_networkState = 0;

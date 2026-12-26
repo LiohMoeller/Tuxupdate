@@ -14,6 +14,7 @@ struct MonitorTest {
         good &= backend.retryDelay(5)==0 && backend.retryDelay(-1)==0;
         good &= backend.retryableDownloadFailure(-ECONNRESET)
             && backend.retryableDownloadFailure(-ETIMEDOUT)
+            && !backend.retryableDownloadFailure(-EUCLEAN)
             && !backend.retryableDownloadFailure(-EIO)
             && !backend.retryableDownloadFailure(-ENOSPC)
             && !backend.retryableDownloadFailure(-EBADMSG)
@@ -60,6 +61,35 @@ struct MonitorTest {
         QTimer::singleShot(0,&backend,[&]{backend.refresh();backend.refresh();});
         return QCoreApplication::exec();
     }
+    static int rebootCheck(bool expect) {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261224122430";
+        backend.m_settings.setValue("downloadedVersion","20261225220551");
+        backend.m_availableVersion="20261225220551";
+        // Persisted cache is never proof of a verified pending update.
+        if(backend.downloadReady()) return 1;
+        QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
+        QTimer::singleShot(0,&backend,[&]{
+            backend.checkPendingReboot([&]{QCoreApplication::exit(backend.rebootRequired()==expect?0:1);});
+        });
+        return QCoreApplication::exec();
+    }
+    static int cleanupCheck(bool alreadyRecovered) {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261224122430";
+        backend.m_jobVersion="20261225220551";
+        backend.m_availableVersion=backend.m_jobVersion;
+        backend.m_recoveryAttempted=alreadyRecovered;
+        backend.m_busy=true;
+        QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
+            if(!backend.busy())QCoreApplication::exit(!backend.rebootRequired()&&!backend.errorString().isEmpty()?0:1);
+        });
+        // Exercise the pre-submission state machine after its outer lock/guard.
+        // The mock changes CheckNew after a valid Vacuum, so no retry may submit.
+        QTimer::singleShot(0,&backend,[&]{backend.prepareJob("Install");});
+        return QCoreApplication::exec();
+    }
     static int backgroundEqual() {
         UpdateBackend backend;
         backend.m_installedVersion="20261220123456";
@@ -91,6 +121,8 @@ int main(int argc,char **argv) {
     qputenv("XDG_CONFIG_HOME",config.path().toUtf8());
     QCoreApplication app(argc,argv);
     app.setOrganizationName("Test");
+    if(app.arguments().contains("--cleanup-check"))return MonitorTest::cleanupCheck(app.arguments().contains("--already-recovered"));
+    if(app.arguments().contains("--reboot-check"))return MonitorTest::rebootCheck(app.arguments().contains("--expect-reboot"));
     if(app.arguments().contains("--background-equal-test"))return MonitorTest::backgroundEqual();
     return app.arguments().contains("--check-test") ? MonitorTest::check() : MonitorTest::run();
 }
