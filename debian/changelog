@@ -1,3 +1,13 @@
+tuxupdate (0.1.0~alpha18) unstable; urgency=medium
+
+  * Reconcile partial and pending acquisitions with the running image.
+  * Recover interrupted OTA transfers with validated, bounded HTTP Range retries.
+  * Replay cached bytes before requesting a fresh range and preserve verified integrity.
+  * Fail safely on inconsistent update data and avoid redundant download attempts.
+  * Exercise interrupted signed sysupdate transfers on both architectures.
+
+ -- Lioh Moeller <noreply@github.com>  Sat, 26 Dec 2026 12:22:00 +0100
+
 tuxupdate (0.1.0~alpha17) unstable; urgency=medium
 
   * Recheck systemd-sysupdated before each automatic download.
