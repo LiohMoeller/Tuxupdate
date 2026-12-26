@@ -22,7 +22,15 @@ class Server(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         value = self.headers.get("Range")
         self.server.requests.append(value)
-        self.server.validators.append(self.headers.get("If-Range"))
+        validator = self.headers.get("If-Range")
+        self.server.validators.append(validator)
+        if self.server.on_request:
+            self.server.on_request()
+        if validator and self.server.open_failures:
+            self.server.open_failures -= 1
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.close_connection = True
+            return
         resumed = bool(value and not self.server.ignore)
         offset = int(value[6:-1]) if resumed else 0
         if self.path == "/SHA256SUMS":
@@ -45,8 +53,9 @@ class Server(http.server.BaseHTTPRequestHandler):
             # Only interrupt the image, never the signed metadata fetched
             # before it by systemd-sysupdate.
             is_image = self.path == "/test_123.usr.raw"
-            cut = is_image and (self.server.cut or self.server.cut_count > 0)
-            if is_image and self.server.cut_count:
+            eligible = is_image and (not self.server.cut_resume_only or validator)
+            cut = eligible and (self.server.cut or self.server.cut_count > 0)
+            if eligible and self.server.cut_count:
                 self.server.cut_count -= 1
             cutoff = self.server.cut_at if self.server.cut_at is not None else len(data)//2
             self.wfile.write(data[offset:cutoff if cut else None])
@@ -67,6 +76,9 @@ class ProviderTest(unittest.TestCase):
         self.srv.changed = False
         self.srv.cut_count = 0
         self.srv.cut_at = None
+        self.srv.cut_resume_only = False
+        self.srv.open_failures = 0
+        self.srv.on_request = None
         pause = patch.object(p.time, "sleep")
         pause.start()
         self.addCleanup(pause.stop)
@@ -99,12 +111,83 @@ class ProviderTest(unittest.TestCase):
         self.interrupt()
         self.srv.requests.clear()
         self.srv.cut_at = len(PAYLOAD) - 9404
+        self.srv.cut_resume_only = True
         self.srv.cut_count = 1
         out = io.BytesIO()
         p.transfer(self.url, out, self.cache)
         self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
-        self.assertEqual(self.srv.requests, ["bytes=1048576-", f"bytes={self.srv.cut_at}-"])
+        self.assertEqual(self.srv.requests, ["bytes=1048576-", "bytes=1048576-", f"bytes={self.srv.cut_at}-"])
         self.assertFalse(list(self.cache.glob("*.part")))
+
+    def test_replay_prefix_before_opening_fresh_range(self):
+        self.interrupt()
+        self.srv.requests.clear()
+        self.srv.validators.clear()
+        out = io.BytesIO()
+        at_request = []
+        self.srv.on_request = lambda: at_request.append(out.getvalue())
+        p.transfer(self.url, out, self.cache)
+        self.assertEqual(at_request[0], b"")
+        header, body = at_request[1].split(b"\0", 1)
+        self.assertEqual(json.loads(header), {"parameters": {"size": len(PAYLOAD)}})
+        self.assertEqual(body, PAYLOAD[:1048576])
+        self.assertEqual(self.srv.requests, ["bytes=1048576-"] * 2)
+        self.assertEqual(self.srv.validators, [None, '"original"'])
+        self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
+
+    def test_fresh_range_open_retry_budget(self):
+        for failures in (2, p.STREAM_RETRIES + 1):
+            with self.subTest(failures=failures):
+                self.interrupt()
+                self.srv.requests.clear()
+                self.srv.validators.clear()
+                self.srv.open_failures = failures
+                out = io.BytesIO()
+                if failures <= p.STREAM_RETRIES:
+                    p.transfer(self.url, out, self.cache)
+                    self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
+                    self.assertFalse(list(self.cache.glob("*.part")))
+                else:
+                    with self.assertRaises(OSError):
+                        p.transfer(self.url, out, self.cache)
+                    self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD[:1048576])
+                    self.assertEqual(next(self.cache.glob("*.part")).read_bytes(), PAYLOAD[:1048576])
+                self.assertEqual(self.srv.requests, ["bytes=1048576-"] * (2 + min(failures, p.STREAM_RETRIES)))
+                self.assertEqual(self.srv.validators[0], None)
+                self.assertTrue(all(v == '"original"' for v in self.srv.validators[1:]))
+                self.srv.open_failures = 0
+
+    def test_fresh_range_rejects_changed_resource_after_replay(self):
+        for attr in ("ignore", "bad", "changed"):
+            with self.subTest(attr=attr):
+                self.interrupt()
+                self.srv.requests.clear()
+                self.srv.validators.clear()
+                out = io.BytesIO()
+                def alter_reopen():
+                    if self.srv.validators[-1]:
+                        setattr(self.srv, attr, True)
+                self.srv.on_request = alter_reopen
+                try:
+                    with self.assertRaises(ValueError):
+                        p.transfer(self.url, out, self.cache)
+                    self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD[:1048576])
+                    self.assertEqual(self.srv.requests, ["bytes=1048576-"] * 2)
+                    part = next(self.cache.glob("*.part"))
+                    self.assertEqual(part.read_bytes(), PAYLOAD[:1048576])
+                    part.unlink()
+                finally:
+                    setattr(self.srv, attr, False)
+                    self.srv.on_request = None
+
+    def test_cached_range_without_validator_is_not_reopened(self):
+        self.interrupt()
+        self.srv.requests.clear()
+        self.srv.etag = None
+        out = io.BytesIO()
+        p.transfer(self.url, out, self.cache)
+        self.assertEqual(self.srv.requests, ["bytes=1048576-"])
+        self.assertEqual(out.getvalue().split(b"\0", 1)[1], PAYLOAD)
 
     def test_resume_without_cache(self):
         self.srv.cut_count = 1

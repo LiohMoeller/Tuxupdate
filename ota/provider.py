@@ -151,11 +151,43 @@ def check_range(response, offset, size, validator):
         raise ValueError("Inconsistent resumed HTTP resource")
 
 
-def stream_image(url, response, out, size, offset=0, part=None, path=None):
+def open_verified_range(url, offset, size, validator):
+    try:
+        response = open_url(url, offset, validator)
+    except urllib.error.HTTPError as error:
+        # After announce, never let serve() append a Varlink 404 to binary data.
+        error.close()
+        raise ValueError(f"Resume HTTP status {error.code}") from error
+    try:
+        check_range(response, offset, size, validator)
+    except BaseException:
+        response.close()
+        raise
+    return response
+
+
+def stream_image(url, response, out, size, offset=0, part=None, path=None, validator=None):
     """Continue one announced stream from exactly the last delivered byte."""
-    validator = strong_etag(response)
+    if response is not None:
+        validator = strong_etag(response)
     retries = 0
+    failure = None
     while offset < size:
+        if response is None:
+            if failure is not None:
+                if not validator or retries >= STREAM_RETRIES:
+                    raise failure
+                retries += 1
+                print(f"Resuming interrupted OTA stream at byte {offset} "
+                      f"(attempt {retries}/{STREAM_RETRIES})", file=sys.stderr, flush=True)
+                time.sleep(2 ** (retries - 1))
+            try:
+                response = open_verified_range(url, offset, size, validator)
+            except (OSError, http.client.HTTPException) as error:
+                if not network_failure(error):
+                    raise
+                failure = error
+                continue
         try:
             while offset < size:
                 try:
@@ -181,34 +213,7 @@ def stream_image(url, response, out, size, offset=0, part=None, path=None):
                 offset += len(chunk)
         finally:
             response.close()
-        if offset == size:
-            return
-        if not validator or retries >= STREAM_RETRIES:
-            raise failure
-        while retries < STREAM_RETRIES:
-            retries += 1
-            print(f"Resuming interrupted OTA stream at byte {offset} "
-                  f"(attempt {retries}/{STREAM_RETRIES})", file=sys.stderr, flush=True)
-            time.sleep(2 ** (retries - 1))
-            try:
-                response = open_url(url, offset, validator)
-            except urllib.error.HTTPError as error:
-                # After announce, never let serve() append a Varlink 404 to binary data.
-                error.close()
-                raise ValueError(f"Resume HTTP status {error.code}") from error
-            except (OSError, http.client.HTTPException) as error:
-                if not network_failure(error):
-                    raise
-                failure = error
-                continue
-            try:
-                check_range(response, offset, size, validator)
-            except BaseException:
-                response.close()
-                raise
-            break
-        else:
-            raise failure
+            response = None
 
 
 def transfer(url, out, cache):
@@ -261,6 +266,12 @@ def transfer(url, out, cache):
                 raise ValueError("Inconsistent Content-Range")
             if shutil.disk_usage(cache).free < length + RESERVE:
                 raise OSError(28, "Not enough free storage")
+            # The consumer may spend minutes decompressing/writing the cached prefix.
+            # Do not keep an HTTP response idle while it does so. A strong validator
+            # lets us safely reopen the exact same resource after replay.
+            validator = strong_etag(response) if offset else None
+            if validator:
+                response.close()
             announce(out, size)
             part.seek(0)
             remaining = offset
@@ -270,7 +281,11 @@ def transfer(url, out, cache):
                     raise OSError("Partial file truncated")
                 out.write(chunk)
                 remaining -= len(chunk)
-            stream_image(url, response, out, size, offset, part, path)
+            if validator:
+                out.flush()
+                stream_image(url, None, out, size, offset, part, path, validator)
+            else:
+                stream_image(url, response, out, size, offset, part, path)
             out.flush()
 
 
