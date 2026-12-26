@@ -33,7 +33,7 @@ UpdateBackend::UpdateBackend(QObject *p):QObject(p) {
     if (!QCoreApplication::arguments().contains("--background-check")) {
         m_bus.connect("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
                       "org.freedesktop.NetworkManager", "StateChanged", this, SLOT(networkStateChanged(uint)));
-        applyTimerState(); checkPendingReboot(); loadJob();
+        applyTimerState(); loadJob();
     }
 }
 void UpdateBackend::call(const QString &object,const QString &interface,const QString &method,
@@ -57,35 +57,65 @@ void UpdateBackend::sendNotification(const QString &title,const QString &body){
     notify.setArguments({"Tuxupdate",uint(0),"system-software-update",title,body,QStringList{},QVariantMap{{"urgency",uint(1)},{"desktop-entry","ch.spacefun.tuxupdate"}},int(0)});
     QDBusConnection::sessionBus().asyncCall(notify);
 }
-void UpdateBackend::checkPendingReboot(){
-    // A newer staged version is not sufficient evidence that the update
-    // transaction has finished: sysupdated may still be acquiring/installing.
-    // Always let active jobs take precedence over the reboot notification.
-    call(manager,managerIface,"ListJobs",{},[this](const QDBusMessage &jobsReply){
-        if(jobsReply.type()==QDBusMessage::ErrorMessage||jobsReply.signature()!="a(tsuo)"||jobsReply.arguments().isEmpty())
-            return; // Unknown job state: do not announce reboot yet.
-        bool active=false;
-        const auto jobs=jobsReply.arguments().first().value<QDBusArgument>();
-        jobs.beginArray();
-        while(!jobs.atEnd()){
-            quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
-            jobs.beginStructure();jobs>>id>>type>>percent>>object;jobs.endStructure();
-            if(type=="acquire"||type=="install"||type=="update"){active=true;break;}
-        }
-        jobs.endArray();
-        if(active)return;
-        call(path,iface,"GetVersion",{},[this](const QDBusMessage&r){
-            if(r.type()==QDBusMessage::ErrorMessage||r.arguments().isEmpty())return;
-            const QString installed=r.arguments().first().toString();
-            if(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion){
-                m_rebootRequired=true;m_busy=false;m_progress=100;
-                m_status=tr("An installed update is waiting for a restart.");
-                if(m_settings.value("notifiedRebootVersion").toString()!=installed){
-                    sendNotification(tr("Restart required"),tr("The update is installed. Restart the system to use the new version."));
-                    m_settings.setValue("notifiedRebootVersion",installed);
-                }
-                emit stateChanged();
+// systemd's GetVersion returns the newest local set, including acquired and
+// incomplete sets. Only Describe is authoritative about installation state.
+static constexpr quint64 offlineDescribe=1; // SD_SYSUPDATE_OFFLINE
+UpdateBackend::VersionState UpdateBackend::describeState(const QDBusMessage &reply,const QString &expected){
+    if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="s"||reply.arguments().size()!=1)
+        return VersionState::Unknown;
+    const auto doc=QJsonDocument::fromJson(reply.arguments().first().toString().toUtf8());
+    if(!doc.isObject())return VersionState::Unknown;
+    const auto j=doc.object();
+    if(j.value("version").toString()!=expected||expected.isEmpty())return VersionState::Unknown;
+    for(const auto key:{"installed","partial","pending","incomplete","obsolete","protected"})
+        if(!j.value(key).isBool())return VersionState::Unknown;
+    if(j.value("incomplete").toBool()||j.value("obsolete").toBool())return VersionState::Unknown;
+    if(j.value("partial").toBool())
+        return j.value("installed").toBool()&&!j.value("protected").toBool()?VersionState::Partial:VersionState::Unknown;
+    if(j.value("pending").toBool())
+        return j.value("installed").toBool()?VersionState::Pending:VersionState::Unknown;
+    if(j.value("installed").toBool())return VersionState::Installed;
+    return j.value("available").toBool()?VersionState::Available:VersionState::Unknown;
+}
+bool UpdateBackend::jobsIdle(const QDBusMessage &reply){
+    if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="a(tsuo)"||reply.arguments().size()!=1)return false;
+    const auto jobs=reply.arguments().first().value<QDBusArgument>();
+    jobs.beginArray();bool idle=true;
+    while(!jobs.atEnd()){
+        quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
+        jobs.beginStructure();jobs>>id>>type>>percent>>object;jobs.endStructure();
+        if(type=="acquire"||type=="install"||type=="update"||type=="vacuum")idle=false;
+    }
+    jobs.endArray();return idle;
+}
+void UpdateBackend::describeLocal(const QString &version,std::function<void(VersionState)> done){
+    call(path,iface,"Describe",{version,QVariant::fromValue(offlineDescribe)},[version,done](const QDBusMessage &r){done(describeState(r,version));});
+}
+void UpdateBackend::checkPendingReboot(std::function<void()> done){
+    const auto finish=[this,done](bool installed,const QString &version={}){
+        m_rebootRequired=installed;
+        if(installed){
+            m_busy=false;m_progress=100;
+            m_status=tr("An installed update is waiting for a restart.");
+            if(m_settings.value("notifiedRebootVersion").toString()!=version){
+                sendNotification(tr("Restart required"),tr("The update is installed. Restart the system to use the new version."));
+                m_settings.setValue("notifiedRebootVersion",version);
             }
+        }
+        emit stateChanged();if(done)done();
+    };
+    call(manager,managerIface,"ListJobs",{},[this,finish](const QDBusMessage &jobs){
+        if(!jobsIdle(jobs)){finish(false);return;}
+        call(path,iface,"GetVersion",{},[this,finish](const QDBusMessage&r){
+            if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="s"||r.arguments().size()!=1){finish(false);return;}
+            const QString version=r.arguments().first().toString();
+            if(version.isEmpty()||m_installedVersion.isEmpty()||version<=m_installedVersion){finish(false);return;}
+            describeLocal(version,[this,finish,version](VersionState state){
+                if(state!=VersionState::Installed){finish(false);return;}
+                // Check again after asynchronous Describe, never announce a
+                // restart while another client is acquiring/installing/vacuuming.
+                call(manager,managerIface,"ListJobs",{},[finish,version](const QDBusMessage &r){finish(jobsIdle(r),version);});
+            });
         });
     });
 }
@@ -169,8 +199,8 @@ void UpdateBackend::applyRetryTimer(bool enabled){
 bool UpdateBackend::vacuumIncomplete(QString *error) const {
     auto msg=QDBusMessage::createMethodCall(service,path,iface,"Vacuum");
     const auto reply=m_bus.call(msg,QDBus::Block,60000);
-    if(reply.type()==QDBusMessage::ErrorMessage){
-        if(error)*error=reply.errorMessage();
+    if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="uu"||reply.arguments().size()!=2){
+        if(error)*error=reply.errorMessage().isEmpty()?tr("System update service unavailable."):reply.errorMessage();
         return false;
     }
     return true;
@@ -234,7 +264,7 @@ void UpdateBackend::refresh() {
 void UpdateBackend::beginCheck(bool manual) {
     if(m_busy||m_checking||m_rebootRequired)return;
     m_checking=true;m_checkSucceeded=false;m_checkFailed=false;m_offline=false;
-    m_error.clear();m_errorDetails.clear();m_availableVersion.clear();m_releaseNotes.clear();
+    m_error.clear();m_errorDetails.clear();m_availableVersion.clear();m_verifiedDownloadVersion.clear();m_releaseNotes.clear();
     m_status=tr("Checking for updates…");emit stateChanged();
     probeNetwork(manual,manual);
 }
@@ -278,6 +308,13 @@ void UpdateBackend::checkNew(bool retryProtocol) {
             if(m_checking||!m_checkSucceeded||m_availableVersion!=version||
                d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty())return;
             const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
+            if(describeState(d,version)==VersionState::Pending){
+                m_verifiedDownloadVersion=version;
+                m_settings.setValue("downloadedVersion",version);
+            } else if(m_settings.value("downloadedVersion").toString()==version){
+                m_settings.remove("downloadedVersion");
+                m_verifiedDownloadVersion.clear();
+            }
             const auto urls=j.value("changelogUrls").toArray();
             if(!urls.isEmpty()){QUrl u(urls.first().toString());if(u.isValid()&&(u.scheme()=="https"||u.scheme()=="http"))m_releaseNotes=tr("Release notes: %1").arg(u.toString());}
             emit stateChanged();
@@ -324,7 +361,7 @@ void UpdateBackend::installUpdate(){
     m_downloadRetries=0;m_retryNetworkWaits=0;
     clearDownloadRetry();
     m_jobVersion=m_availableVersion;
-    if(downloadReady()){startJob("Install");return;}
+    // Never submit Install using only the saved downloadedVersion.
     startJob("Acquire");
 }
 bool UpdateBackend::protect() {
@@ -341,7 +378,7 @@ void UpdateBackend::startJob(const QString &method) {
         if(!m_submitting){m_busy=false;setError(tr("A system update is already running."));return;}
     }
     call(manager,managerIface,"ListJobs",{},[this,method](const QDBusMessage &jobs){
-        if(jobs.type()==QDBusMessage::ErrorMessage){m_busy=false;setError(jobs.errorMessage());return;}
+        if(jobs.type()!=QDBusMessage::ReplyMessage||jobs.signature()!="a(tsuo)"||jobs.arguments().size()!=1){m_busy=false;setError(jobs.errorMessage().isEmpty()?tr("System update service unavailable."):jobs.errorMessage());return;}
         if(!jobs.arguments().isEmpty()){
             const QDBusArgument a=jobs.arguments().first().value<QDBusArgument>();a.beginArray();
             while(!a.atEnd()){
@@ -357,35 +394,98 @@ void UpdateBackend::startJob(const QString &method) {
             }
             a.endArray();
         }
+        if(!jobsIdle(jobs)){m_busy=false;setError(tr("A system update is already running."));return;}
         if (!protect()) return;
-        m_busy=true;m_progress=0;
-        m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");
-        emit stateChanged();
-        const auto submit=[this,method](){
-            call(path,iface,method,{m_jobVersion,QVariant::fromValue(quint64(0))},[this,method](const QDBusMessage&r){
-                if(r.type()==QDBusMessage::ErrorMessage||r.arguments().size()<3){m_busy=false;setError(r.errorMessage().isEmpty()?tr("Could not start update."):r.errorMessage());return;}
-                m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).value<QDBusObjectPath>().path();m_phase=method;
-                m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",method);
-                m_settings.sync();m_poll.start();pollJob();
+        prepareJob(method);
+    });
+}
+void UpdateBackend::prepareJob(const QString &method){
+    const QString version=m_jobVersion;
+    describeLocal(version,[this,method,version](VersionState state){
+        if(m_jobVersion!=version||version.isEmpty()||m_installedVersion.isEmpty()||version<=m_installedVersion){
+            m_busy=false;setError(tr("Could not start update."));return;
+        }
+        if(state==VersionState::Partial){recoverPartial(version);return;}
+        if(state==VersionState::Installed){
+            m_busy=false;m_guard.end();releaseSubmission();checkPendingReboot();return;
+        }
+        if(state==VersionState::Pending){submitJob("Install");return;}
+        // A successful Acquire must actually produce a pending installation;
+        // do not repeatedly acquire or install an unverified saved download.
+        if(method=="Install"){m_busy=false;setError(tr("Could not start update."));return;}
+        m_settings.remove("downloadedVersion");m_verifiedDownloadVersion.clear();
+        submitJob("Acquire");
+    });
+}
+void UpdateBackend::recoverPartial(const QString &version){
+    if(m_recoveryAttempted||version!=m_jobVersion||m_installedVersion.isEmpty()||version<=m_installedVersion){
+        m_busy=false;setError(QStringLiteral("EUCLEAN"));return;
+    }
+    // Confirm the same candidate and fresh partial state before global
+    // Vacuum. Keep the submission lock and sleep guard through the retry.
+    call(path,iface,"CheckNew",{},[this,version](const QDBusMessage &candidate){
+        if(candidate.type()!=QDBusMessage::ReplyMessage||candidate.signature()!="s"||
+           candidate.arguments().size()!=1||candidate.arguments().first().toString()!=version||
+           m_jobVersion!=version){
+            m_busy=false;setError(tr("Could not start update."));return;
+        }
+        describeLocal(version,[this,version](VersionState state){
+            if(state!=VersionState::Partial){m_busy=false;setError(QStringLiteral("EUCLEAN"));return;}
+            call(manager,managerIface,"ListJobs",{},[this,version](const QDBusMessage &jobs){
+                if(!jobsIdle(jobs)){m_busy=false;setError(tr("A system update is already running."));return;}
+                m_recoveryAttempted=true;
+                m_settings.remove("downloadedVersion");m_verifiedDownloadVersion.clear();
+                m_status=tr("Cleaning up incomplete update…");emit stateChanged();
+                call(path,iface,"Vacuum",{},[this,version](const QDBusMessage &reply){
+                    if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="uu"||reply.arguments().size()!=2){
+                        m_busy=false;setError(tr("Could not clean up incomplete update: %1").arg(reply.errorMessage()));return;
+                    }
+                    call(path,iface,"CheckNew",{},[this,version](const QDBusMessage&r){
+                        if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="s"||r.arguments().size()!=1||r.arguments().first().toString()!=version){
+                            m_busy=false;setError(tr("Could not start update."));return;
+                        }
+                        startJob("Acquire");
+                    });
+                });
             });
-        };
-        if(method!="Install"){submit();return;}
-        // Cover cached downloads, completed acquisitions and resumed jobs.
-        const QString expected=m_jobVersion;
-        call(path,iface,"CheckNew",{},[this,expected,submit](const QDBusMessage &reply){
-            if(reply.type()==QDBusMessage::ErrorMessage || reply.arguments().isEmpty() ||
-               expected.isEmpty() || m_jobVersion!=expected || reply.arguments().first().toString()!=expected){
-                m_busy=false;
-                m_availableVersion.clear();
-                m_releaseNotes.clear();
-                m_settings.remove("jobPhase");
-                m_settings.remove("jobVersion");
-                m_settings.remove("jobPath");
-                setError(reply.errorMessage().isEmpty()?tr("Could not start update."):reply.errorMessage());
-                return;
-            }
-            submit();
         });
+    });
+}
+void UpdateBackend::submitJob(const QString &method){
+    m_busy=true;m_progress=0;
+    m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");
+    emit stateChanged();
+    const auto submit=[this,method](){
+        call(path,iface,method,{m_jobVersion,QVariant::fromValue(quint64(0))},[this,method](const QDBusMessage&r){
+            if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="sto"||r.arguments().size()!=3){
+                const auto detail=r.errorMessage().isEmpty()?tr("Could not start update."):r.errorMessage();
+                // sysupdated can reject Acquire before returning any job.
+                // EUCLEAN itself is not a diagnosis; require exact partial state.
+                if(r.errorName()=="System.Error.EUCLEAN"&&!m_recoveryAttempted){
+                    const auto version=m_jobVersion;
+                    describeLocal(version,[this,version,detail](VersionState state){
+                        if(state==VersionState::Partial){recoverPartial(version);return;}
+                        m_busy=false;setError(detail);
+                    });
+                    return;
+                }
+                m_busy=false;setError(detail);return;
+            }
+            m_jobVersion=r.arguments().at(0).toString();m_jobPath=r.arguments().at(2).value<QDBusObjectPath>().path();m_phase=method;
+            m_settings.setValue("jobPath",m_jobPath);m_settings.setValue("jobVersion",m_jobVersion);m_settings.setValue("jobPhase",method);
+            m_settings.sync();m_poll.start();pollJob();
+        });
+    };
+    if(method!="Install"){submit();return;}
+    const QString expected=m_jobVersion;
+    call(path,iface,"CheckNew",{},[this,expected,submit](const QDBusMessage &reply){
+        if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="s"||reply.arguments().size()!=1||
+           expected.isEmpty()||m_jobVersion!=expected||reply.arguments().first().toString()!=expected){
+            m_busy=false;m_availableVersion.clear();m_releaseNotes.clear();
+            m_settings.remove("jobPhase");m_settings.remove("jobVersion");m_settings.remove("jobPath");
+            setError(reply.errorMessage().isEmpty()?tr("Could not start update."):reply.errorMessage());return;
+        }
+        submit();
     });
 }
 void UpdateBackend::loadJob(){
@@ -418,17 +518,10 @@ void UpdateBackend::loadJob(){
             m_busy=true;m_status=tr("An update is still running.");
             m_poll.start();pollJob();emit stateChanged();return;
         }
-        if(savedPath.isEmpty()){m_busy=false;emit stateChanged();beginCheck(false);return;}
-        // A missing job is not proof of a verified download.
-        call(path,iface,"GetVersion",{},[this](const QDBusMessage &version){
-            const QString installed=version.type()==QDBusMessage::ErrorMessage||version.arguments().isEmpty()?QString():version.arguments().first().toString();
-            m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-            if(!installed.isEmpty()&&!m_installedVersion.isEmpty()&&installed>m_installedVersion&&installed==m_jobVersion){
-                m_rebootRequired=true;m_progress=100;m_status=tr("Update installed. Restart the system to finish.");
-                sendNotification(tr("Restart required"),m_status);
-            } else {m_status=tr("The previous update job is no longer active.");}
-            m_jobPath.clear();m_busy=false;emit stateChanged();refresh();
-        });
+        // A missing job or newer GetVersion is not proof of completion.
+        m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        m_jobPath.clear();m_busy=false;
+        checkPendingReboot([this]{if(!m_rebootRequired)beginCheck(false);});
     });
 }
 void UpdateBackend::pollJob(){
@@ -469,31 +562,20 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     m_poll.stop();
     m_pollFailures=0;
     const auto phase=m_phase;
-    if(status!=0&&phase=="Install"&&!m_recoveryAttempted){
-        // A failed installation may leave a partially installed sysupdate target.
-        // Vacuum once through the native systemd-sysupdated API, then retry the
-        // same version. The current booted version is never changed by Vacuum.
-        m_recoveryAttempted=true;
-        m_guard.end();
-        m_status=tr("Cleaning up incomplete update…");
-        emit stateChanged();
-        call(path,iface,"Vacuum",{},[this](const QDBusMessage &reply){
-            if(reply.type()==QDBusMessage::ErrorMessage){
-                m_busy=false;m_jobPath.clear();
-                m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-                setError(tr("Could not clean up incomplete update: %1").arg(reply.errorMessage()));
-                return;
-            }
-            m_jobPath.clear();
-            m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-            m_progress=0;
-            startJob("Install");
+    if(status==-EUCLEAN&&(phase=="Acquire"||phase=="Install")&&!m_recoveryAttempted){
+        // Keep the submission lock and guard while determining whether this
+        // specific failure is sysupdate's partial-set rejection or something else.
+        m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        const auto version=m_jobVersion;
+        describeLocal(version,[this,version](VersionState state){
+            if(state==VersionState::Partial){recoverPartial(version);return;}
+            m_busy=false;setError(QStringLiteral("EUCLEAN"));
         });
         return;
     }
     if(status!=0||phase!="Acquire"){
         m_guard.end();
-        // Keep the submission lock until failed acquisition cleanup completes.
+        // Release the lock before a bounded transport retry delay.
         if(status==0||phase!="Acquire")releaseSubmission();
     }
     if(phase.startsWith("external-")){
@@ -502,27 +584,16 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
         checkPendingReboot();emit stateChanged();return;
     }
     if(status!=0&&phase=="Acquire"){
-        m_status=tr("Cleaning up incomplete download…");emit stateChanged();
-        call(path,iface,"Vacuum",{},[this,status](const QDBusMessage &reply){
-            m_jobPath.clear();releaseSubmission();
-            m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-            if(reply.type()==QDBusMessage::ErrorMessage){
-                m_busy=false;
-                m_errorDetails=reply.errorMessage();
-                m_error=tr("The incomplete download could not be cleaned up. No further download will be started. Check the system update authorization or logs.");
-                m_status=tr("Download could not be completed.");emit stateChanged();return;
-            }
-            m_settings.sync();
-            const int delay=retryDelay(m_downloadRetries);
-            if(autoRetry()&&retryableDownloadFailure(status)&&delay>0){
-                m_failedDownloadStatus=status;
-                m_retryNetworkWaits=0;
-                waitForDownloadRetry(delay);
-                return;
-            }
-            finishFailedDownload(status);
-        });
-        return;
+        m_jobPath.clear();releaseSubmission();
+        m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
+        m_settings.remove("downloadedVersion");m_verifiedDownloadVersion.clear();m_settings.sync();
+        // Retry only known transport failures. Any next attempt must inspect
+        // Describe and check for active jobs before it can Vacuum.
+        const int delay=retryDelay(m_downloadRetries);
+        if(autoRetry()&&retryableDownloadFailure(status)&&delay>0){
+            m_failedDownloadStatus=status;m_retryNetworkWaits=0;waitForDownloadRetry(delay);return;
+        }
+        finishFailedDownload(status);return;
     }
     if(status!=0){
         m_busy=false;m_jobPath.clear();m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
@@ -533,21 +604,18 @@ void UpdateBackend::finishJob(quint64,const QDBusObjectPath &object,int status){
     m_jobPath.clear();
     if(phase=="AutoAcquire"){
         m_busy=false;m_progress=100;
-        m_settings.setValue("downloadedVersion",m_jobVersion);
+        m_settings.remove("downloadedVersion");m_verifiedDownloadVersion.clear();
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-        m_status=tr("Update ready to install");emit stateChanged();return;
+        m_status=tr("Ready");emit stateChanged();beginCheck(false);return;
     }m_settings.remove("jobPath");
     if(phase=="Acquire"){m_downloadRetries=0;m_settings.setValue("jobPhase","Install");startJob("Install");return;}
-    m_busy=false;m_settings.remove("jobVersion");m_settings.remove("jobPhase");m_settings.remove("downloadedVersion");m_progress=100;m_rebootRequired=true;
-    m_status=tr("Update installed. Restart the system to finish.");
-    const QString version=m_settings.value("notifiedRebootVersion").toString();
-    if(version!=m_jobVersion){sendNotification(tr("Update installed"),m_status);m_settings.setValue("notifiedRebootVersion",m_jobVersion);}
-    emit stateChanged();
+    m_busy=false;m_settings.remove("jobVersion");m_settings.remove("jobPhase");m_settings.remove("downloadedVersion");m_verifiedDownloadVersion.clear();
+    checkPendingReboot([this]{if(!m_rebootRequired)setError(tr("Could not start update."));});
 }
 void UpdateBackend::finishFailedDownload(int status){
     m_busy=false;
     m_errorDetails=tr("systemd-sysupdate job result: %1").arg(status);
-    m_error=tr("The download failed. Incomplete update data was cleaned up. You can safely try the download again.");
+    m_error=tr("The update service could not complete the operation. Your currently installed system remains in place. Try again later or inspect the technical details.");
     m_status=tr("Download could not be completed.");emit stateChanged();
 }
 void UpdateBackend::waitForDownloadRetry(int delay){
@@ -594,8 +662,12 @@ void UpdateBackend::setError(const QString&s){
     m_status=tr("Update could not be completed.");emit stateChanged();
 }
 void UpdateBackend::reboot(){
-    if(!m_rebootRequired)return;auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
-    msg.setArguments({true});m_bus.asyncCall(msg);
+    if(!m_rebootRequired)return;
+    checkPendingReboot([this]{
+        if(!m_rebootRequired)return;
+        auto msg=QDBusMessage::createMethodCall("org.freedesktop.login1","/org/freedesktop/login1","org.freedesktop.login1.Manager","Reboot");
+        msg.setArguments({true});m_bus.asyncCall(msg);
+    });
 }
 void UpdateBackend::backgroundJobRemoved(quint64,const QDBusObjectPath &jobPath,int status){
     if(!m_backgroundLoop||jobPath.path()!=m_backgroundJobPath)return;
@@ -646,11 +718,11 @@ int UpdateBackend::backgroundAttempt(){
     }
     const QString version=result.arguments().first().toString();
     m_settings.setValue("lastCheck",QDateTime::currentDateTime().toString(Qt::ISODate));
-    if(version.isEmpty()||version==m_installedVersion){
+    if(version.isEmpty()||m_installedVersion.isEmpty()||version<=m_installedVersion){
         m_settings.setValue("lastAvailableVersion",QString());
         clearDownloadRetry();
         if(!version.isEmpty())
-            qWarning()<<"Tuxupdate background CheckNew returned the already installed version"<<version<<"; no download will be started";
+            qWarning()<<"Tuxupdate background CheckNew returned no newer verified candidate"<<version<<"; no download will be started";
         return 0;
     }
     m_settings.setValue("lastAvailableVersion",version);
@@ -680,7 +752,7 @@ int UpdateBackend::backgroundAttempt(){
     while(!queue.atEnd()){
         quint64 id;QString type;quint32 percent;QDBusObjectPath object;
         queue.beginStructure();queue>>id>>type>>percent>>object;queue.endStructure();
-        existing |= type=="acquire"||type=="install"||type=="update";
+        existing |= type=="acquire"||type=="install"||type=="update"||type=="vacuum";
     }
     queue.endArray();
     if(existing){
@@ -688,7 +760,7 @@ int UpdateBackend::backgroundAttempt(){
         return 0;
     }
     if(!networkAllowsAutomaticDownload())return 0;
-    if(m_settings.value("downloadedVersion").toString()==version){clearDownloadRetry();return 0;}
+    // The persisted downloadedVersion is not authoritative; inspect Describe below under the lock.
     // The wrapper releases this lock before each retry delay.
     m_submitting=QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission");
     if(!m_submitting)return 0;
@@ -708,10 +780,42 @@ int UpdateBackend::backgroundAttempt(){
         while(!array.atEnd()){
             quint64 id=0;QString type;quint32 percent=0;QDBusObjectPath object;
             array.beginStructure();array>>id>>type>>percent>>object;array.endStructure();
-            if(type=="acquire"||type=="install"||type=="update")return 0;
+            if(type=="acquire"||type=="install"||type=="update"||type=="vacuum")return 0;
         }
         array.endArray();
     }
+    m_settings.sync();
+    if(!autoDownload()||!networkAllowsAutomaticDownload())return 0;
+    const auto describe=[&](){
+        auto msg=QDBusMessage::createMethodCall(service,path,iface,"Describe");
+        msg.setArguments({version,QVariant::fromValue(offlineDescribe)});
+        return describeState(m_bus.call(msg,QDBus::Block,45000),version);
+    };
+    const auto local=describe();
+    if(local==VersionState::Pending){m_settings.setValue("downloadedVersion",version);clearDownloadRetry();return 0;}
+    m_settings.remove("downloadedVersion");
+    if(local==VersionState::Installed){clearDownloadRetry();return 0;}
+    const auto recover=[&](){
+        const auto candidate=m_bus.call(check,QDBus::Block,45000);
+        if(candidate.type()!=QDBusMessage::ReplyMessage||candidate.signature()!="s"||
+           candidate.arguments().size()!=1||candidate.arguments().first().toString()!=version)return false;
+        if(describe()!=VersionState::Partial||m_installedVersion.isEmpty()||version<=m_installedVersion||
+           m_settings.value("partialRecoveryVersion").toString()==version||
+           !jobsIdle(m_bus.call(list,QDBus::Block,10000)))return false;
+        // Persist the one cleanup attempt across timer processes. An explicit
+        // manual attempt may retry once after the user has reviewed the failure.
+        m_settings.setValue("partialRecoveryVersion",version);m_settings.sync();
+        QString vacuumError;
+        if(!vacuumIncomplete(&vacuumError)){
+            sendNotification(tr("Download cleanup failed"),tr("The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs."));
+            qWarning()<<"Tuxupdate Vacuum failed:"<<vacuumError;return false;
+        }
+        const auto refreshed=m_bus.call(check,QDBus::Block,45000);
+        return refreshed.type()==QDBusMessage::ReplyMessage&&refreshed.signature()=="s"&&refreshed.arguments().size()==1&&
+           refreshed.arguments().first().toString()==version&&describe()!=VersionState::Partial&&
+           jobsIdle(m_bus.call(list,QDBus::Block,10000));
+    };
+    if(local==VersionState::Partial&&!recover()){clearDownloadRetry();return 1;}
     m_settings.sync();
     if(!autoDownload()||!networkAllowsAutomaticDownload())return 0;
     if(m_settings.value("retryPending").toBool()){
@@ -723,8 +827,12 @@ int UpdateBackend::backgroundAttempt(){
     m_bus.connect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
     auto acquire=QDBusMessage::createMethodCall(service,path,iface,"Acquire");
     acquire.setArguments({version,QVariant::fromValue(quint64(0))});
-    const auto started=m_bus.call(acquire,QDBus::Block,30000);
-    if(started.type()==QDBusMessage::ErrorMessage||started.arguments().size()<3){
+    auto started=m_bus.call(acquire,QDBus::Block,30000);
+    if(started.errorName()=="System.Error.EUCLEAN"&&recover()){
+        m_settings.sync();
+        if(autoDownload()&&networkAllowsAutomaticDownload())started=m_bus.call(acquire,QDBus::Block,30000);
+    }
+    if(started.type()!=QDBusMessage::ReplyMessage||started.signature()!="sto"||started.arguments().size()!=3){
         m_bus.disconnect(service,manager,managerIface,"JobRemoved",this,SLOT(backgroundJobRemoved(quint64,QDBusObjectPath,int)));
         qWarning()<<"Tuxupdate background Acquire failed for"<<version<<":"
                   <<started.errorName()<<started.errorMessage()<<started.signature();
@@ -772,13 +880,6 @@ int UpdateBackend::backgroundAttempt(){
     if(m_backgroundJobStatus!=0){
         guard.end();
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
-        QString vacuumError;
-        if(!vacuumIncomplete(&vacuumError)){
-            clearDownloadRetry();
-            sendNotification(tr("Download cleanup failed"),tr("The incomplete download could not be cleaned up. No retry will be started. Check update authorization or system logs."));
-            qWarning()<<"Tuxupdate Vacuum failed:"<<vacuumError;
-            return 1;
-        }
         m_settings.sync();
         const int retriesDone=m_settings.value("retryCount",0).toInt();
         if(autoRetry()&&retryableDownloadFailure(m_backgroundJobStatus)&&retryDelay(retriesDone)>0){
@@ -799,6 +900,10 @@ int UpdateBackend::backgroundAttempt(){
         sendNotification(tr("Automatic download failed"),tr("The update could not be downloaded. You can try again in Tuxupdate."));
         return 1;
     }
+    if(describe()!=VersionState::Pending){
+        m_settings.remove("downloadedVersion");clearDownloadRetry();return 1;
+    }
+    m_settings.remove("partialRecoveryVersion");
     m_settings.setValue("downloadedVersion",version);
     m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
     clearDownloadRetry();
