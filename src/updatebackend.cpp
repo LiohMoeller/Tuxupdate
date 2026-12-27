@@ -291,34 +291,43 @@ void UpdateBackend::checkNew(bool retryProtocol) {
         const QString candidate=r.arguments().first().toString();
         const bool alreadyInstalled=!candidate.isEmpty()&&candidate==m_installedVersion;
         m_availableVersion=alreadyInstalled?QString():candidate;
-        m_checking=false;m_checkSucceeded=true;
-        const auto now=QDateTime::currentDateTime();
-        m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
-        m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
-        m_settings.setValue("lastAvailableVersion",m_availableVersion);
+        const auto complete=[this]{
+            m_checking=false;
+            if(m_rebootRequired){emit stateChanged();return;}
+            m_checkSucceeded=true;
+            const auto now=QDateTime::currentDateTime();
+            m_lastCheck=QLocale().toString(now,QLocale::ShortFormat);
+            m_settings.setValue("lastCheck",now.toString(Qt::ISODate));
+            m_settings.setValue("lastAvailableVersion",m_availableVersion);
+            m_status=m_availableVersion.isEmpty()?tr("The system is up to date."):tr("A new version is available.");
+            emit stateChanged();
+        };
         if(alreadyInstalled)
             qWarning()<<"Tuxupdate: systemd-sysupdated returned the already installed version"
                       <<candidate<<"; no download will be offered. Check sysupdate transfer detection.";
-        if(m_availableVersion.isEmpty()){m_status=tr("The system is up to date.");emit stateChanged();return;}
-        m_status=tr("A new version is available.");
+        if(m_availableVersion.isEmpty()){complete();return;}
         const QString version=m_availableVersion;
-        call(path,iface,"Describe",{version,QVariant::fromValue(quint64(0))},[this,version](const QDBusMessage&d){
-            // Release notes are optional, and an outdated response must
-            // never replace the result of a more recent check.
-            if(m_checking||!m_checkSucceeded||m_availableVersion!=version||
-               d.type()==QDBusMessage::ErrorMessage||d.arguments().isEmpty())return;
-            const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
-            if(describeState(d,version)==VersionState::Pending){
-                m_verifiedDownloadVersion=version;
-                m_settings.setValue("downloadedVersion",version);
-            } else if(m_settings.value("downloadedVersion").toString()==version){
-                m_settings.remove("downloadedVersion");
-                m_verifiedDownloadVersion.clear();
+        // CheckNew and the optional Describe are one search. Keep the
+        // in-flight guard until the actual Describe reply (or D-Bus error /
+        // timeout), so another click cannot race the same version's state.
+        call(path,iface,"Describe",{version,QVariant::fromValue(quint64(0))},[this,version,complete](const QDBusMessage&d){
+            if(!m_checking||m_availableVersion!=version)return;
+            if(!m_rebootRequired&&d.type()!=QDBusMessage::ErrorMessage&&!d.arguments().isEmpty()){
+                const auto j=QJsonDocument::fromJson(d.arguments().first().toString().toUtf8()).object();
+                if(describeState(d,version)==VersionState::Pending){
+                    m_verifiedDownloadVersion=version;
+                    m_settings.setValue("downloadedVersion",version);
+                } else if(m_settings.value("downloadedVersion").toString()==version){
+                    m_settings.remove("downloadedVersion");
+                    m_verifiedDownloadVersion.clear();
+                }
+                const auto urls=j.value("changelogUrls").toArray();
+                if(!urls.isEmpty()){QUrl u(urls.first().toString());if(u.isValid()&&(u.scheme()=="https"||u.scheme()=="http"))m_releaseNotes=tr("Release notes: %1").arg(u.toString());}
             }
-            const auto urls=j.value("changelogUrls").toArray();
-            if(!urls.isEmpty()){QUrl u(urls.first().toString());if(u.isValid()&&(u.scheme()=="https"||u.scheme()=="http"))m_releaseNotes=tr("Release notes: %1").arg(u.toString());}
-            emit stateChanged();
-        }); emit stateChanged();
+            // Release notes are optional; a failed Describe cannot negate
+            // the successful CheckNew, but it must release the search guard.
+            complete();
+        });
     });
 }
 void UpdateBackend::probeNetwork(bool active, bool retryProtocol) {
