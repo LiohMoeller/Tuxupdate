@@ -61,6 +61,59 @@ struct MonitorTest {
         QTimer::singleShot(0,&backend,[&]{backend.refresh();backend.refresh();});
         return QCoreApplication::exec();
     }
+    static int repeatedSearch() {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261218010101";
+        int stage=0;
+        bool good=true, awaiting=false;
+        QTimer taps;
+        taps.setInterval(15);
+        QObject::connect(&taps,&QTimer::timeout,&backend,&UpdateBackend::refresh);
+        QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
+            if(backend.checking()){
+                awaiting=true;
+                good &= backend.errorString().isEmpty() && backend.errorDetails().isEmpty();
+                return;
+            }
+            if(!awaiting)return;
+            awaiting=false;
+            taps.stop();
+            if(stage==0){
+                // The user can tap the button again as soon as checking is
+                // false. It must not reappear while the delayed Describe
+                // for this candidate is still outstanding.
+                if(backend.releaseNotes().isEmpty()){
+                    backend.refresh();
+                    QTimer::singleShot(500,[]{QCoreApplication::exit(1);});
+                    return;
+                }
+                good &= backend.checkSucceeded() && backend.availableVersion()=="20261220123456"
+                    && backend.releaseNotes().contains("https://example.invalid/new")
+                    && backend.errorString().isEmpty();
+            }else if(stage==1){
+                // An actual optional metadata error does not negate the
+                // successful check, and must not retain the old notes.
+                good &= backend.checkSucceeded() && backend.updateAvailable()
+                    && backend.releaseNotes().isEmpty() && backend.errorString().isEmpty();
+            }else if(stage==2){
+                // A genuine CheckNew error remains visible.
+                good &= !backend.checkSucceeded() && !backend.updateAvailable()
+                    && backend.checkTitle()=="Update check failed"
+                    && !backend.errorString().isEmpty()
+                    && backend.errorDetails().contains("denied");
+            }else{
+                good &= backend.checkSucceeded() && !backend.updateAvailable()
+                    && backend.errorString().isEmpty() && backend.errorDetails().isEmpty();
+                QCoreApplication::exit(good?0:1);
+                return;
+            }
+            ++stage;
+            QTimer::singleShot(0,&backend,[&]{taps.start();backend.refresh();backend.refresh();});
+        });
+        QTimer::singleShot(0,&backend,[&]{taps.start();backend.refresh();backend.refresh();});
+        return QCoreApplication::exec();
+    }
     static int rebootCheck(bool expect) {
         UpdateBackend backend;
         backend.m_installedVersion="20261224122430";
@@ -121,6 +174,7 @@ int main(int argc,char **argv) {
     qputenv("XDG_CONFIG_HOME",config.path().toUtf8());
     QCoreApplication app(argc,argv);
     app.setOrganizationName("Test");
+    if(app.arguments().contains("--repeated-search-test"))return MonitorTest::repeatedSearch();
     if(app.arguments().contains("--cleanup-check"))return MonitorTest::cleanupCheck(app.arguments().contains("--already-recovered"));
     if(app.arguments().contains("--reboot-check"))return MonitorTest::rebootCheck(app.arguments().contains("--expect-reboot"));
     if(app.arguments().contains("--background-equal-test"))return MonitorTest::backgroundEqual();

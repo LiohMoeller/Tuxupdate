@@ -127,10 +127,21 @@ class Target(dbus.service.Object):
     refuse_vacuum = False
     recovery_vacuums = 0
     change_before_vacuum = False
+    repeated_search = False
+    repeated_checks = 0
+    repeated_describes = 0
+    describe_inflight = False
+    overlapping_checks = 0
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
     def CheckNew(self):
         self.checks += 1
+        if self.repeated_search:
+            self.repeated_checks += 1
+            if self.describe_inflight: self.overlapping_checks += 1
+            if self.repeated_checks <= 2: return '20261220123456'
+            if self.repeated_checks == 3: raise dbus.DBusException('Permission denied')
+            return ''
         if self.recovery_mode:
             return '20261226220551' if self.change_before_vacuum or self.vacuums > self.recovery_vacuums else '20261225220551'
         if self.force_equal:
@@ -154,13 +165,29 @@ class Target(dbus.service.Object):
     def GetVersion(self):
         return '20261225220551'
 
-    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='s')
-    def Describe(self, version, flags):
+    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='s',
+                         async_callbacks=('reply', 'error'))
+    def Describe(self, version, flags, reply, error):
+        if self.repeated_search:
+            assert version == '20261220123456' and flags == 0
+            self.repeated_describes += 1
+            index = self.repeated_describes
+            self.describe_inflight = True
+            def finish():
+                self.describe_inflight = False
+                if index == 1:
+                    reply(json.dumps(dict(changelogUrls=['https://example.invalid/new'])))
+                else:
+                    error(dbus.DBusException('Optional description unavailable'))
+                return False
+            GLib.timeout_add(250, finish)
+            return
         if self.local_state is None:
-            return '{}'
+            reply('{}')
+            return
         assert version == '20261225220551' and flags == 1, 'reconcile offline exact version'
         self.descriptions += 1
-        return json.dumps(self.local_state)
+        reply(json.dumps(self.local_state))
 
 network = Network(bus, '/org/freedesktop/NetworkManager')
 target = Target(bus, '/org/freedesktop/sysupdate1/target/host')
@@ -169,6 +196,16 @@ p = subprocess.Popen(['build/monitor-test', '--background-check', '--check-test'
 pump(27, lambda: p.poll() is not None)
 assert p.poll() == 0, 'offline, reconnect, transient and persistent protocol errors, and fallback must work'
 assert network.queries == 7 and network.probes == 6 and target.checks == 6, 'manual checks must re-probe and protocol retries must be bounded'
+
+# Exercise the real public refresh() entry point while Describe is delayed,
+# then optional metadata failure, real CheckNew error and successful recovery.
+target.repeated_search = True
+p = subprocess.Popen(['build/monitor-test', '--background-check', '--repeated-search-test'])
+pump(11, lambda: p.poll() is not None)
+assert p.poll() == 0, 'search guard must span delayed Describe and genuine errors must stay visible'
+assert (target.repeated_checks, target.repeated_describes, target.overlapping_checks) == (4, 2, 0), \
+    'repeated search must never overlap the previous description'
+target.repeated_search = False
 
 # An equal-version response is not an actionable update. The background
 # path must return successfully before ListJobs/Acquire or any download.
