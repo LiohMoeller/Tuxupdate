@@ -1,3 +1,12 @@
+tuxupdate (0.1.0~alpha20) unstable; urgency=medium
+
+  * Do not repeat the restart notification when the update status is already visible.
+  * Keep restart notifications for background completion, including when the window is closed during installation.
+  * Show indeterminate installation progress when systemd has no numeric progress, preserving measured download progress.
+  * Exercise foreground, background, close and notification retry behavior in native regressions.
+
+ -- Lioh Moeller <noreply@github.com>  Mon, 28 Dec 2026 09:25:00 +0100
+
 tuxupdate (0.1.0~alpha19) unstable; urgency=medium
 
   * Keep each update search active until its asynchronous metadata check finishes.
