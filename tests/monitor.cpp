@@ -127,6 +127,56 @@ struct MonitorTest {
         });
         return QCoreApplication::exec();
     }
+    static int restartNotice(const QString &scenario) {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261224122430";
+        backend.m_jobVersion="20261225220551";
+        backend.m_jobPath="/job/42";
+        backend.m_phase="Install";
+        backend.m_busy=true;
+        backend.m_progress=17;
+        backend.setForegroundStatusVisible(scenario=="visible"||scenario=="closing");
+        if(scenario=="disabled")backend.m_settings.setValue("notificationsEnabled",false);
+        if(!backend.keepAliveForCompletion()||!backend.progressIndeterminate())return 1;
+        backend.m_phase="Acquire";
+        if(backend.progressIndeterminate()||backend.progress()!=17)return 1;
+        backend.m_phase="Install";
+        bool sawPending=false;
+        int completed=0;
+        QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
+            if(backend.rebootRequired()&&backend.keepAliveForCompletion())sawPending=true;
+            if(!backend.rebootRequired()||backend.keepAliveForCompletion())return;
+            if(!sawPending||backend.progress()!=100||backend.progressIndeterminate()){QCoreApplication::exit(1);return;}
+            const bool acknowledged=backend.m_settings.value("notifiedRebootVersion").toString()==backend.m_jobVersion;
+            if(completed++==0){
+                // A delivery failure must not permanently mark it as notified.
+                if(acknowledged!=(scenario!="failed-then-retry")){QCoreApplication::exit(1);return;}
+                // Reconciliation of the same installed version is idempotent.
+                backend.checkPendingReboot();
+                return;
+            }
+            QCoreApplication::exit(acknowledged?0:1);
+        });
+        QTimer::singleShot(0,&backend,[&]{
+            backend.finishJob(1,QDBusObjectPath("/job/42"),0);
+            // Installation finished, but signed local state and its announcement
+            // are still outstanding. Closing the last window cannot quit yet.
+            if(!backend.keepAliveForCompletion())QCoreApplication::exit(1);
+            if(scenario=="closing")QTimer::singleShot(25,&backend,[&]{backend.setForegroundStatusVisible(false);});
+        });
+        return QCoreApplication::exec();
+    }
+    static int genericNotice() {
+        UpdateBackend backend;
+        backend.setForegroundStatusVisible(true);
+        QTimer::singleShot(5000,[]{QCoreApplication::exit(2);});
+        QTimer::singleShot(0,&backend,[&]{
+            backend.sendNotification("Update ready to install","Background download verified",
+                                     [](bool delivered){QCoreApplication::exit(delivered?0:1);});
+        });
+        return QCoreApplication::exec();
+    }
     static int cleanupCheck(bool alreadyRecovered) {
         UpdateBackend backend;
         backend.m_installedVersion="20261224122430";
@@ -177,6 +227,8 @@ int main(int argc,char **argv) {
     if(app.arguments().contains("--repeated-search-test"))return MonitorTest::repeatedSearch();
     if(app.arguments().contains("--cleanup-check"))return MonitorTest::cleanupCheck(app.arguments().contains("--already-recovered"));
     if(app.arguments().contains("--reboot-check"))return MonitorTest::rebootCheck(app.arguments().contains("--expect-reboot"));
+    if(auto i=app.arguments().indexOf("--restart-notice-test");i>=0)return MonitorTest::restartNotice(app.arguments().value(i+1));
+    if(app.arguments().contains("--generic-notice-test"))return MonitorTest::genericNotice();
     if(app.arguments().contains("--background-equal-test"))return MonitorTest::backgroundEqual();
     return app.arguments().contains("--check-test") ? MonitorTest::check() : MonitorTest::run();
 }

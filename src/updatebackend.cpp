@@ -7,6 +7,9 @@
 #include <QDBusReply>
 #include <QFile>
 #include <QDir>
+#include <QFileInfo>
+#include <QLockFile>
+#include <memory>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -51,11 +54,53 @@ void UpdateBackend::loadInstalledVersion() {
         if(m_installedVersion.isEmpty()&&l.startsWith("VERSION_ID="))m_installedVersion=l.section('=',1).remove('"');
     }
 }
-void UpdateBackend::sendNotification(const QString &title,const QString &body){
-    if(!notificationsEnabled())return;
+void UpdateBackend::sendNotification(const QString &title,const QString &body,std::function<void(bool)> done){
+    if(!notificationsEnabled()){if(done)done(false);return;}
     auto notify=QDBusMessage::createMethodCall("org.freedesktop.Notifications","/org/freedesktop/Notifications","org.freedesktop.Notifications","Notify");
     notify.setArguments({"Tuxupdate",uint(0),"system-software-update",title,body,QStringList{},QVariantMap{{"urgency",uint(1)},{"desktop-entry","ch.spacefun.tuxupdate"}},int(0)});
-    QDBusConnection::sessionBus().asyncCall(notify);
+    auto pending=QDBusConnection::sessionBus().asyncCall(notify,done?5000:-1);
+    if(!done)return;
+    auto *watcher=new QDBusPendingCallWatcher(pending,this);
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[watcher,done]{
+        const auto reply=watcher->reply();watcher->deleteLater();
+        done(reply.type()==QDBusMessage::ReplyMessage&&reply.signature()=="u");
+    });
+}
+void UpdateBackend::setForegroundStatusVisible(bool visible){
+    if(m_foregroundStatusVisible==visible)return;
+    m_foregroundStatusVisible=visible;
+    emit foregroundStatusVisibleChanged();
+}
+bool UpdateBackend::keepAliveForCompletion() const {
+    // When the user closes the window during an accepted installation, keep
+    // observing its real job and final signed local state until the result is
+    // known. Do not keep an idle UI process running or change download timers.
+    return m_pendingRebootChecks>0 ||
+           (m_busy&&(m_submitting||m_phase=="Install"||
+                     m_phase=="external-install"||m_phase=="external-update"));
+}
+void UpdateBackend::announceRestart(const QString &version,std::function<void()> done){
+    if(!m_rebootRequired||m_rebootVersion!=version){done();return;}
+    // Two instances can briefly observe the same finished job after reopening
+    // the UI. Serialize the existing per-version announcement record.
+    auto lock=std::make_shared<QLockFile>(m_settings.fileName()+".restart-notice");
+    QDir().mkpath(QFileInfo(m_settings.fileName()).absolutePath());
+    if(!lock->tryLock(0)&&lock->error()==QLockFile::LockFailedError){done();return;}
+    m_settings.sync();
+    if(m_settings.value("notifiedRebootVersion").toString()==version){done();return;}
+    const auto remember=[this,version]{
+        m_settings.setValue("notifiedRebootVersion",version);
+        m_settings.sync();
+    };
+    // An active visible Updates page already displays the actual restart
+    // state. Treat that as communicated; do not emit a redundant banner.
+    if(m_foregroundStatusVisible||!notificationsEnabled()){
+        remember();done();return;
+    }
+    // Keep a closed window's observer alive until the notification service
+    // has accepted the message. A failed delivery is not a notification.
+    sendNotification(tr("Restart required"),tr("The update is installed. Restart the system to use the new version."),
+                     [remember,lock,done](bool delivered){if(delivered)remember();done();});
 }
 // systemd's GetVersion returns the newest local set, including acquired and
 // incomplete sets. Only Describe is authoritative about installation state.
@@ -92,17 +137,23 @@ void UpdateBackend::describeLocal(const QString &version,std::function<void(Vers
     call(path,iface,"Describe",{version,QVariant::fromValue(offlineDescribe)},[version,done](const QDBusMessage &r){done(describeState(r,version));});
 }
 void UpdateBackend::checkPendingReboot(std::function<void()> done){
+    ++m_pendingRebootChecks;
     const auto finish=[this,done](bool installed,const QString &version={}){
         m_rebootRequired=installed;
+        m_rebootVersion=installed?version:QString();
         if(installed){
             m_busy=false;m_progress=100;
             m_status=tr("An installed update is waiting for a restart.");
-            if(m_settings.value("notifiedRebootVersion").toString()!=version){
-                sendNotification(tr("Restart required"),tr("The update is installed. Restart the system to use the new version."));
-                m_settings.setValue("notifiedRebootVersion",version);
-            }
         }
-        emit stateChanged();if(done)done();
+        // Publish the authoritative state before deciding how to announce it.
+        emit stateChanged();
+        const auto complete=[this,done]{
+            --m_pendingRebootChecks;
+            if(done)done();
+            emit stateChanged();
+        };
+        if(!installed){complete();return;}
+        QTimer::singleShot(0,this,[this,version,complete]{announceRestart(version,complete);});
     };
     call(manager,managerIface,"ListJobs",{},[this,finish](const QDBusMessage &jobs){
         if(!jobsIdle(jobs)){finish(false);return;}
@@ -461,6 +512,9 @@ void UpdateBackend::recoverPartial(const QString &version){
     });
 }
 void UpdateBackend::submitJob(const QString &method){
+    // systemd v263 emits numeric progress for Acquire but not Install. The
+    // UI can indicate real activity before Install even returns its job path.
+    m_phase=method;
     m_busy=true;m_progress=0;
     m_status=method=="Acquire"?tr("Downloading and verifying update…"):tr("Installing update…");
     emit stateChanged();

@@ -41,6 +41,26 @@ class Manager(dbus.service.Object):
             raise dbus.DBusException('Cannot query jobs')
         return jobs
 
+class Notifications(dbus.service.Object):
+    notices = []
+    fail_next = False
+    @dbus.service.method('org.freedesktop.Notifications', in_signature='susssasa{sv}i', out_signature='u',
+                         async_callbacks=('reply', 'error'))
+    def Notify(self, app, replaces, icon, title, body, actions, hints, timeout, reply, error):
+        assert app == 'Tuxupdate'
+        self.notices.append((str(title), str(body)))
+        denied = self.fail_next
+        self.fail_next = False
+        def finish():
+            if denied:
+                error(dbus.DBusException('Notification unavailable'))
+            else:
+                reply(dbus.UInt32(len(self.notices)))
+            return False
+        GLib.timeout_add(150, finish)
+
+notifications = Notifications(bus, '/org/freedesktop/Notifications')
+bus.request_name('org.freedesktop.Notifications')
 login = Login(bus, '/org/freedesktop/login1')
 manager = Manager(bus, '/org/freedesktop/sysupdate1')
 bus.request_name('org.freedesktop.login1')
@@ -132,6 +152,7 @@ class Target(dbus.service.Object):
     repeated_describes = 0
     describe_inflight = False
     overlapping_checks = 0
+    notice_delay = False
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
     def CheckNew(self):
@@ -187,7 +208,13 @@ class Target(dbus.service.Object):
             return
         assert version == '20261225220551' and flags == 1, 'reconcile offline exact version'
         self.descriptions += 1
-        reply(json.dumps(self.local_state))
+        if self.notice_delay:
+            def finish():
+                reply(json.dumps(self.local_state))
+                return False
+            GLib.timeout_add(250, finish)
+        else:
+            reply(json.dumps(self.local_state))
 
 network = Network(bus, '/org/freedesktop/NetworkManager')
 target = Target(bus, '/org/freedesktop/sysupdate1/target/host')
@@ -243,6 +270,29 @@ for state, active, expected in (
     assert p.poll() == 0, f'unsafe reboot state {state!r} active={active!r}'
     assert target.descriptions == before + (0 if active else 1)
 jobs.clear()
+
+# Actual native completion + desktop notification bus. A visible active status
+# page communicates completion without a duplicate notification; a hidden
+# page (including a close while the confirmed state is still being checked)
+# sends exactly once. The persisted version is only recorded after delivery
+# or presentation; a denied notification may be retried. Other ready notices
+# are deliberately not suppressed by this restart-only rule.
+target.local_state = complete
+target.notice_delay = True
+for scenario, expected in (('visible', 0), ('inactive', 1), ('closing', 1),
+                           ('disabled', 0), ('failed-then-retry', 2)):
+    notifications.notices.clear()
+    notifications.fail_next = scenario == 'failed-then-retry'
+    p = subprocess.Popen(['build/monitor-test', '--background-check', '--restart-notice-test', scenario])
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0, f'restart notification lifecycle: {scenario}'
+    assert len(notifications.notices) == expected, (scenario, notifications.notices)
+    assert all(title == 'Restart required' for title, body in notifications.notices)
+target.notice_delay = False
+notifications.notices.clear()
+p = subprocess.Popen(['build/monitor-test', '--background-check', '--generic-notice-test'])
+pump(6, lambda: p.poll() is not None)
+assert p.poll() == 0 and [n[0] for n in notifications.notices] == ['Update ready to install']
 
 # Confirm actual backend never vacuums without authoritative partial state,
 # an idle native job list, and the one-shot recovery budget. Mock a changed
