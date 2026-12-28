@@ -16,9 +16,11 @@ TestCase {
         property string errorDetails: ""
         property bool autoRetry: false
         property bool rebootRequired: false
+        property bool foregroundStatusVisible: false
         property bool updateAvailable: true
         property bool downloadReady: false
         property int progress: 50
+        property bool progressIndeterminate: false
         property string status: "Downloading"
         property string installedVersion: "20261216163538"
         property string availableVersion: "20261217124738"
@@ -58,6 +60,21 @@ TestCase {
         updateBackend.checkTitle = "The system is up to date."
         compare(headline.text, "The system is up to date.")
         updateBackend.updateAvailable = true
+    }
+
+    function test_notificationContext() {
+        app.showUpdates()
+        app.requestActivate()
+        tryVerify(() => updateBackend.foregroundStatusVisible === (app.active && app.visible))
+        app.showSettings()
+        tryCompare(updateBackend, "foregroundStatusVisible", false)
+        app.showUpdates()
+        tryVerify(() => updateBackend.foregroundStatusVisible === (app.active && app.visible))
+        app.hide()
+        tryCompare(updateBackend, "foregroundStatusVisible", false)
+        app.show()
+        app.showUpdates()
+        tryVerify(() => updateBackend.foregroundStatusVisible === (app.active && app.visible))
     }
 
     function test_layout_data() {
@@ -100,9 +117,16 @@ TestCase {
                 verify(bar.contentItem.y + bar.contentItem.height < bar.height)
             }
         }
+        // Acquire percentages are measurable; native Install only indicates activity.
+        updateBackend.progressIndeterminate = true
+        verify(bar.indeterminate)
+        updateBackend.progressIndeterminate = false
         updateBackend.busy = false
         updateBackend.updateAvailable = false
         updateBackend.rebootRequired = true
+        updateBackend.progress = 100
+        verify(!bar.indeterminate)
+        compare(bar.position, 1)
         tryVerify(() => button.visible && bar.visible && button.width > 0 &&
             button.mapToItem(page, 0, 0).x === bar.mapToItem(page, 0, 0).x &&
             button.width === bar.width)

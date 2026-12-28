@@ -14,12 +14,14 @@ class UpdateBackend final : public QObject {
     Q_PROPERTY(QString availableVersion READ availableVersion NOTIFY stateChanged)
     Q_PROPERTY(QString status READ status NOTIFY stateChanged)
     Q_PROPERTY(int progress READ progress NOTIFY stateChanged)
+    Q_PROPERTY(bool progressIndeterminate READ progressIndeterminate NOTIFY stateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(bool checking READ checking NOTIFY stateChanged)
     Q_PROPERTY(bool checkSucceeded READ checkSucceeded NOTIFY stateChanged)
     Q_PROPERTY(QString checkTitle READ checkTitle NOTIFY stateChanged)
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY stateChanged)
     Q_PROPERTY(bool rebootRequired READ rebootRequired NOTIFY stateChanged)
+    Q_PROPERTY(bool foregroundStatusVisible READ foregroundStatusVisible WRITE setForegroundStatusVisible NOTIFY foregroundStatusVisibleChanged)
     Q_PROPERTY(bool autoCheck READ autoCheck NOTIFY stateChanged)
     Q_PROPERTY(bool autoDownload READ autoDownload NOTIFY stateChanged)
     Q_PROPERTY(bool autoRetry READ autoRetry NOTIFY stateChanged)
@@ -36,12 +38,18 @@ public:
     QString availableVersion() const { return m_availableVersion; }
     QString status() const { return m_status; }
     int progress() const { return m_progress; }
+    bool progressIndeterminate() const {
+        return m_busy&&(m_phase=="Install"||m_phase=="external-install");
+    }
     bool busy() const { return m_busy; }
     bool checking() const { return m_checking; }
     bool checkSucceeded() const { return m_checkSucceeded; }
     QString checkTitle() const;
     bool updateAvailable() const { return !m_availableVersion.isEmpty() && m_availableVersion != m_installedVersion; }
     bool rebootRequired() const { return m_rebootRequired; }
+    bool foregroundStatusVisible() const { return m_foregroundStatusVisible; }
+    void setForegroundStatusVisible(bool visible);
+    bool keepAliveForCompletion() const;
     bool autoCheck() const { return m_settings.value("autoCheck",true).toBool(); }
     bool notificationsEnabled() const { return m_settings.value("notificationsEnabled",true).toBool(); }
     bool autoDownload() const { return autoCheck() && m_settings.value("autoDownload",true).toBool(); }
@@ -63,6 +71,7 @@ public:
     int backgroundCheck();
 signals:
     void stateChanged();
+    void foregroundStatusVisibleChanged();
 private slots:
     void networkStateChanged(uint state);
     void finishJob(quint64 id, const QDBusObjectPath &path, int status);
@@ -95,7 +104,8 @@ private:
     void finishFailedDownload(int status);
     int backgroundAttempt();
     int m_downloadRetries = 0, m_retryNetworkWaits = 0, m_failedDownloadStatus = 0;
-    void sendNotification(const QString&, const QString&);
+    void sendNotification(const QString&, const QString&,std::function<void(bool)> done={});
+    void announceRestart(const QString&,std::function<void()> done);
     bool batterySafe(QString *reason) const;
     void applyTimerState();
     void applyRetryTimer(bool enabled);
@@ -116,7 +126,9 @@ private:
     QSettings m_settings;
     QString m_installedVersion, m_availableVersion, m_status, m_jobPath, m_jobVersion, m_verifiedDownloadVersion;
     QString m_lastCheck, m_releaseNotes, m_error, m_errorDetails;
-    int m_progress = 0;
+    int m_progress = 0, m_pendingRebootChecks = 0;
+    bool m_foregroundStatusVisible = false;
+    QString m_rebootVersion;
     uint m_networkState = 0;
     bool m_checking = false, m_checkSucceeded = false, m_checkFailed = false, m_offline = false;
     bool m_busy = false, m_rebootRequired = false, m_recoveryAttempted = false;

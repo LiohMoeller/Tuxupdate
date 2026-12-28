@@ -56,6 +56,16 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("updateBackend", &backend);
     engine.loadFromModule("Tuxupdate", "Main");
     if (engine.rootObjects().isEmpty()) return 1;
+    // Closing the last window does not abandon a confirmed system install.
+    // Keep only its completion observer alive; quit promptly after verification
+    // and, when no status page was visible, delivery of the restart notice.
+    app.setQuitOnLastWindowClosed(false);
+    bool windowClosed=false;
+    const auto maybeQuit=[&]{if(windowClosed&&!backend.keepAliveForCompletion())app.quit();};
+    QObject::connect(&app,&QGuiApplication::lastWindowClosed,&app,[&]{windowClosed=true;maybeQuit();});
+    QObject::connect(&backend,&UpdateBackend::stateChanged,&app,maybeQuit);
+    if(auto *root=qobject_cast<QQuickWindow *>(engine.rootObjects().first()))
+        QObject::connect(root,&QQuickWindow::visibleChanged,&app,[&](bool visible){if(visible)windowClosed=false;});
     if (arguments.contains("--smoke-test")) {
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         if (!window) return 2;

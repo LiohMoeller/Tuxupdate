@@ -11,6 +11,15 @@ Kirigami.ApplicationWindow {
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.Titles
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
 
+    // Only the active, visible update status page can replace a restart notice.
+    Binding {
+        target: updateBackend
+        property: "foregroundStatusVisible"
+        value: root.visible && root.active && root.pageStack.currentItem?.objectName === "updatesPage" &&
+               (!root.globalDrawer.modal || !root.globalDrawer.drawerOpen) &&
+               !confirmDialog.visible && !rebootDialog.visible
+    }
+
     // PageRow.pop() expects a page instance, not the Component factory.
     function showUpdates() {
         if (pageStack.depth === 0)
@@ -86,6 +95,8 @@ Kirigami.ApplicationWindow {
                     clip: true
                     from: 0
                     to: 100
+                    // The native Install phase has no numeric progress signal.
+                    indeterminate: updateBackend.progressIndeterminate
                     value: updateBackend.progress
                 }
                 Label { visible: updateBackend.busy; text: updateBackend.status; wrapMode: Text.Wrap; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
