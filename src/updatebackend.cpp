@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QDateTime>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QEventLoop>
 #include <QTimer>
 #include <QUrl>
@@ -542,8 +543,28 @@ void UpdateBackend::submitJob(const QString &method){
     if(method!="Install"){submit();return;}
     const QString expected=m_jobVersion;
     call(path,iface,"CheckNew",{},[this,expected,submit](const QDBusMessage &reply){
-        if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="s"||reply.arguments().size()!=1||
-           expected.isEmpty()||m_jobVersion!=expected||reply.arguments().first().toString()!=expected){
+        const bool valid=reply.type()==QDBusMessage::ReplyMessage&&reply.signature()=="s"&&reply.arguments().size()==1;
+        const QString candidate=valid?reply.arguments().first().toString():QString();
+        // A newer signed candidate appeared after we acquired the reviewed
+        // version. Refresh it without treating normal feed advancement as
+        // a failure or silently installing a different, unreviewed version.
+        static const QRegularExpression imageVersion(QStringLiteral("\\A[0-9]{14}\\z"));
+        if(valid&&imageVersion.match(expected).hasMatch()&&imageVersion.match(candidate).hasMatch()&&
+           m_jobVersion==expected&&candidate>expected){
+            m_poll.stop();
+            m_checkSucceeded=false;
+            m_status=tr("Checking for updates…");
+            m_jobPath.clear();m_jobVersion.clear();m_phase.clear();
+            m_availableVersion.clear();m_verifiedDownloadVersion.clear();m_releaseNotes.clear();
+            m_settings.remove("jobPhase");m_settings.remove("jobVersion");m_settings.remove("jobPath");
+            if(m_settings.value("downloadedVersion").toString()==expected)
+                m_settings.remove("downloadedVersion");
+            m_settings.sync();
+            m_guard.end();releaseSubmission();
+            checkPendingReboot([this]{m_busy=false;if(!m_rebootRequired)beginCheck(false);});
+            return;
+        }
+        if(!valid||expected.isEmpty()||m_jobVersion!=expected||candidate!=expected){
             m_busy=false;m_availableVersion.clear();m_releaseNotes.clear();
             m_settings.remove("jobPhase");m_settings.remove("jobVersion");m_settings.remove("jobPath");
             setError(reply.errorMessage().isEmpty()?tr("Could not start update."):reply.errorMessage());return;
@@ -584,7 +605,7 @@ void UpdateBackend::loadJob(){
         // A missing job or newer GetVersion is not proof of completion.
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
         m_jobPath.clear();m_busy=false;
-        checkPendingReboot([this]{if(!m_rebootRequired)beginCheck(false);});
+        checkPendingReboot([this]{m_busy=false;if(!m_rebootRequired)beginCheck(false);});
     });
 }
 void UpdateBackend::pollJob(){

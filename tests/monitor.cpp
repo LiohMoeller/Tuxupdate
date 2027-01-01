@@ -193,6 +193,45 @@ struct MonitorTest {
         QTimer::singleShot(0,&backend,[&]{backend.prepareJob("Install");});
         return QCoreApplication::exec();
     }
+    static int supersededInstall(const QString &scenario) {
+        UpdateBackend backend;
+        const QString old="20261225220551", newer="20261226220551";
+        backend.m_installedVersion="20261224122430";
+        backend.m_jobVersion=old;
+        backend.m_availableVersion=old;
+        backend.m_verifiedDownloadVersion=old;
+        backend.m_releaseNotes="Old release notes";
+        backend.m_checkSucceeded=true;
+        backend.m_settings.setValue("downloadedVersion",old);
+        backend.m_settings.setValue("jobVersion",old);
+        backend.m_settings.setValue("jobPhase","Install");
+        // Exercise the real pre-Install D-Bus guard, with its actual
+        // submission lock held, without installing any real image.
+        backend.m_submitting=QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission");
+        if(!backend.m_submitting)return 3;
+        QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
+            if(backend.busy()||backend.checking())return;
+            if(scenario=="newer" && !backend.checkSucceeded() && backend.errorString().isEmpty())return;
+            if(scenario=="reboot" && !backend.rebootRequired() && backend.errorString().isEmpty())return;
+            bool good=!backend.m_submitting && !backend.m_settings.contains("jobVersion")
+                && !backend.m_settings.contains("jobPhase");
+            if(scenario=="newer"){
+                good &= backend.checkSucceeded() && backend.availableVersion()==newer
+                    && backend.errorString().isEmpty() && !backend.downloadReady()
+                    && !backend.m_settings.contains("downloadedVersion")
+                    && backend.releaseNotes().contains("https://example.invalid/newer");
+            }else if(scenario=="reboot"){
+                good &= backend.rebootRequired() && !backend.updateAvailable()
+                    && backend.errorString().isEmpty();
+            }else{
+                good &= !backend.errorString().isEmpty() && !backend.rebootRequired();
+            }
+            QCoreApplication::exit(good?0:1);
+        });
+        QTimer::singleShot(0,&backend,[&]{backend.submitJob("Install");});
+        return QCoreApplication::exec();
+    }
     static int backgroundEqual() {
         UpdateBackend backend;
         backend.m_installedVersion="20261220123456";
@@ -224,6 +263,7 @@ int main(int argc,char **argv) {
     qputenv("XDG_CONFIG_HOME",config.path().toUtf8());
     QCoreApplication app(argc,argv);
     app.setOrganizationName("Test");
+    if(auto i=app.arguments().indexOf("--superseded-install-test");i>=0)return MonitorTest::supersededInstall(app.arguments().value(i+1));
     if(app.arguments().contains("--repeated-search-test"))return MonitorTest::repeatedSearch();
     if(app.arguments().contains("--cleanup-check"))return MonitorTest::cleanupCheck(app.arguments().contains("--already-recovered"));
     if(app.arguments().contains("--reboot-check"))return MonitorTest::rebootCheck(app.arguments().contains("--expect-reboot"));

@@ -153,10 +153,21 @@ class Target(dbus.service.Object):
     describe_inflight = False
     overlapping_checks = 0
     notice_delay = False
+    superseded = None
+    superseded_checks = 0
+    submissions = []
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
     def CheckNew(self):
         self.checks += 1
+        if self.superseded is not None:
+            self.superseded_checks += 1
+            if self.superseded == 'denied':
+                raise dbus.DBusException('Permission denied')
+            if self.superseded == 'invalid': return 'bad-version'
+            if self.superseded == 'backward': return '20261224220551'
+            if self.superseded == 'empty': return ''
+            return '20261226220551'
         if self.repeated_search:
             self.repeated_checks += 1
             if self.describe_inflight: self.overlapping_checks += 1
@@ -175,6 +186,16 @@ class Target(dbus.service.Object):
             return '20261220123456'  # equals the installed version injected by monitor-test
         return ''
 
+    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='sto')
+    def Install(self, version, flags):
+        self.submissions.append(('install', str(version)))
+        raise dbus.DBusException('Unexpected install')
+
+    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='sto')
+    def Acquire(self, version, flags):
+        self.submissions.append(('acquire', str(version)))
+        raise dbus.DBusException('Unexpected acquire')
+
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='uu')
     def Vacuum(self):
         self.vacuums += 1
@@ -189,6 +210,16 @@ class Target(dbus.service.Object):
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='s',
                          async_callbacks=('reply', 'error'))
     def Describe(self, version, flags, reply, error):
+        if self.superseded is not None:
+            if flags == 0:
+                assert version == '20261226220551'
+                reply(json.dumps(dict(changelogUrls=['https://example.invalid/newer'])))
+            else:
+                assert version == '20261225220551' and flags == 1
+                reply(json.dumps(dict(version=version, installed=True,
+                    pending=self.superseded != 'reboot', partial=False,
+                    incomplete=False, obsolete=False, protected=False)))
+            return
         if self.repeated_search:
             assert version == '20261220123456' and flags == 0
             self.repeated_describes += 1
@@ -293,6 +324,22 @@ notifications.notices.clear()
 p = subprocess.Popen(['build/monitor-test', '--background-check', '--generic-notice-test'])
 pump(6, lambda: p.poll() is not None)
 assert p.poll() == 0 and [n[0] for n in notifications.notices] == ['Update ready to install']
+
+# Newer reviewed-feed candidate supersedes the acquired one. A genuine
+# pending installed image still wins; invalid, empty, backwards and denied
+# replies stay errors. Neither candidate may be silently installed.
+for scenario in ('newer', 'reboot', 'invalid', 'backward', 'empty', 'denied'):
+    target.superseded = scenario
+    target.superseded_checks = 0
+    target.submissions.clear()
+    p = subprocess.Popen(['build/monitor-test', '--background-check',
+                          '--superseded-install-test', scenario])
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0, f'superseded install: {scenario}'
+    assert not target.submissions, (scenario, target.submissions)
+    assert target.superseded_checks == (2 if scenario == 'newer' else 1)
+    assert not bus.name_has_owner('ch.spacefun.Tuxupdate.Submission')
+target.superseded = None
 
 # Confirm actual backend never vacuums without authoritative partial state,
 # an idle native job list, and the one-shot recovery budget. Mock a changed
