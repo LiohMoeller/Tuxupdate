@@ -34,6 +34,7 @@ class UpdateBackend final : public QObject {
     Q_PROPERTY(QString errorDetails READ errorDetails NOTIFY stateChanged)
 public:
     explicit UpdateBackend(QObject *parent=nullptr);
+    ~UpdateBackend() override;
     QString installedVersion() const { return m_installedVersion; }
     QString availableVersion() const { return m_availableVersion; }
     QString status() const { return m_status; }
@@ -108,6 +109,9 @@ private:
     int m_downloadRetries = 0, m_retryNetworkWaits = 0, m_failedDownloadStatus = 0;
     void sendNotification(const QString&, const QString&,std::function<void(bool)> done={});
     void announceRestart(const QString&,std::function<void()> done);
+    void syncVisibleRestart();
+    static QString visibleRestartService(const QString &version);
+    bool restartVisibleElsewhere(const QString &version) const;
     bool batterySafe(QString *reason) const;
     void applyTimerState();
     void applyRetryTimer(bool enabled);
@@ -130,7 +134,7 @@ private:
     QString m_lastCheck, m_releaseNotes, m_error, m_errorDetails;
     int m_progress = 0, m_pendingRebootChecks = 0;
     bool m_foregroundStatusVisible = false;
-    QString m_rebootVersion;
+    QString m_rebootVersion, m_visibleRestartService;
     uint m_networkState = 0;
     int m_checkRetries = 0;
     bool m_checking = false, m_checkSucceeded = false, m_checkFailed = false, m_offline = false;

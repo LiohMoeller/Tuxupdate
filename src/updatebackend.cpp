@@ -4,6 +4,7 @@
 #include <QDBusArgument>
 #include <QDBusObjectPath>
 #include <QDBusInterface>
+#include <QDBusConnectionInterface>
 #include <QDBusReply>
 #include <QFile>
 #include <QDir>
@@ -67,9 +68,40 @@ void UpdateBackend::sendNotification(const QString &title,const QString &body,st
         done(reply.type()==QDBusMessage::ReplyMessage&&reply.signature()=="u");
     });
 }
+UpdateBackend::~UpdateBackend(){
+    if(!m_visibleRestartService.isEmpty())
+        QDBusConnection::sessionBus().unregisterService(m_visibleRestartService);
+}
+QString UpdateBackend::visibleRestartService(const QString &version){
+    // OTA versions are UTC timestamps. Only a verified exact version is
+    // advertised, never a generic "window exists" or an acquired candidate.
+    static const QRegularExpression timestamp(QStringLiteral("^[0-9]{14}$"));
+    if(!timestamp.match(version).hasMatch())return {};
+    return QStringLiteral("ch.spacefun.Tuxupdate.RestartVisible.v")+version;
+}
+void UpdateBackend::syncVisibleRestart(){
+    const QString desired=(m_foregroundStatusVisible&&m_rebootRequired)
+            ?visibleRestartService(m_rebootVersion):QString();
+    if(desired==m_visibleRestartService)return;
+    auto session=QDBusConnection::sessionBus();
+    if(!m_visibleRestartService.isEmpty()){
+        session.unregisterService(m_visibleRestartService);
+        m_visibleRestartService.clear();
+    }
+    if(!desired.isEmpty()&&session.registerService(desired))m_visibleRestartService=desired;
+}
+bool UpdateBackend::restartVisibleElsewhere(const QString &version) const {
+    const auto name=visibleRestartService(version);
+    if(name.isEmpty())return false;
+    auto session=QDBusConnection::sessionBus();
+    if(!session.interface())return false;
+    const QDBusReply<bool> reply=session.interface()->isServiceRegistered(name);
+    return reply.isValid()&&reply.value();
+}
 void UpdateBackend::setForegroundStatusVisible(bool visible){
     if(m_foregroundStatusVisible==visible)return;
     m_foregroundStatusVisible=visible;
+    syncVisibleRestart();
     emit foregroundStatusVisibleChanged();
 }
 bool UpdateBackend::keepAliveForCompletion() const {
@@ -95,7 +127,10 @@ void UpdateBackend::announceRestart(const QString &version,std::function<void()>
     };
     // An active visible Updates page already displays the actual restart
     // state. Treat that as communicated; do not emit a redundant banner.
-    if(m_foregroundStatusVisible||!notificationsEnabled()){
+    // A hidden observer from a previously closed window must not win the
+    // race against a reopened foreground window presenting this same version.
+    syncVisibleRestart();
+    if(m_foregroundStatusVisible||restartVisibleElsewhere(version)||!notificationsEnabled()){
         remember();done();return;
     }
     // Keep a closed window's observer alive until the notification service
@@ -148,13 +183,17 @@ void UpdateBackend::checkPendingReboot(std::function<void()> done){
         }
         // Publish the authoritative state before deciding how to announce it.
         emit stateChanged();
+        syncVisibleRestart();
         const auto complete=[this,done]{
             --m_pendingRebootChecks;
             if(done)done();
             emit stateChanged();
         };
         if(!installed){complete();return;}
-        QTimer::singleShot(0,this,[this,version,complete]{announceRestart(version,complete);});
+        // Allow the compositor focus transition and the newly rendered
+        // restart page (including another UI instance) to settle. This is
+        // bounded: a genuinely background/closed app still gets its notice.
+        QTimer::singleShot(800,this,[this,version,complete]{announceRestart(version,complete);});
     };
     call(manager,managerIface,"ListJobs",{},[this,finish](const QDBusMessage &jobs){
         if(!jobsIdle(jobs)){finish(false);return;}

@@ -174,6 +174,11 @@ struct MonitorTest {
         QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
         QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
             if(backend.rebootRequired()&&backend.keepAliveForCompletion())sawPending=true;
+            if(sawPending&&scenario=="focus-settles"&&completed==0&&!backend.foregroundStatusVisible()){
+                // A compositor focus transition can arrive after the real
+                // installed state. It must settle before a restart banner.
+                QTimer::singleShot(100,&backend,[&]{backend.setForegroundStatusVisible(true);});
+            }
             if(!backend.rebootRequired()||backend.keepAliveForCompletion())return;
             if(!sawPending||backend.progress()!=100||backend.progressIndeterminate()){QCoreApplication::exit(1);return;}
             const bool acknowledged=backend.m_settings.value("notifiedRebootVersion").toString()==backend.m_jobVersion;
@@ -193,6 +198,16 @@ struct MonitorTest {
             if(!backend.keepAliveForCompletion())QCoreApplication::exit(1);
             if(scenario=="closing")QTimer::singleShot(25,&backend,[&]{backend.setForegroundStatusVisible(false);});
         });
+        return QCoreApplication::exec();
+    }
+    static int visibleRestartPeer() {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261224122430";
+        backend.setForegroundStatusVisible(true);
+        // Independently reconcile authoritative installed state on the real
+        // private D-Bus. Keep the second UI observer alive for the test.
+        QTimer::singleShot(20000,[]{QCoreApplication::exit(0);});
+        QTimer::singleShot(0,&backend,[&]{backend.checkPendingReboot();});
         return QCoreApplication::exec();
     }
     static int genericNotice() {
@@ -298,6 +313,7 @@ int main(int argc,char **argv) {
     if(app.arguments().contains("--cleanup-check"))return MonitorTest::cleanupCheck(app.arguments().contains("--already-recovered"));
     if(app.arguments().contains("--reboot-check"))return MonitorTest::rebootCheck(app.arguments().contains("--expect-reboot"));
     if(auto i=app.arguments().indexOf("--restart-notice-test");i>=0)return MonitorTest::restartNotice(app.arguments().value(i+1));
+    if(app.arguments().contains("--visible-restart-peer"))return MonitorTest::visibleRestartPeer();
     if(app.arguments().contains("--generic-notice-test"))return MonitorTest::genericNotice();
     if(app.arguments().contains("--background-equal-test"))return MonitorTest::backgroundEqual();
     return app.arguments().contains("--check-test") ? MonitorTest::check() : MonitorTest::run();

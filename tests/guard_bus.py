@@ -360,7 +360,7 @@ jobs.clear()
 # are deliberately not suppressed by this restart-only rule.
 target.local_state = complete
 target.notice_delay = True
-for scenario, expected in (('visible', 0), ('inactive', 1), ('closing', 1),
+for scenario, expected in (('visible', 0), ('focus-settles', 0), ('inactive', 1), ('closing', 1),
                            ('disabled', 0), ('failed-then-retry', 2)):
     notifications.notices.clear()
     notifications.fail_next = scenario == 'failed-then-retry'
@@ -369,6 +369,33 @@ for scenario, expected in (('visible', 0), ('inactive', 1), ('closing', 1),
     assert p.poll() == 0, f'restart notification lifecycle: {scenario}'
     assert len(notifications.notices) == expected, (scenario, notifications.notices)
     assert all(title == 'Restart required' for title, body in notifications.notices)
+# The old observer can continue running after the window is closed. A new
+# visible window must suppress its duplicate restart banner for this exact
+# verified version, even with distinct per-process local settings in the test.
+visible_name = 'ch.spacefun.Tuxupdate.RestartVisible.v20261225220551'
+notifications.notices.clear()
+peer = subprocess.Popen(['build/monitor-test', '--background-check', '--visible-restart-peer'])
+try:
+    pump(5, lambda: bus.name_has_owner(visible_name) or peer.poll() is not None)
+    assert peer.poll() is None and bus.name_has_owner(visible_name), 'visible peer did not reconcile real state'
+    p = subprocess.Popen(['build/monitor-test', '--background-check', '--restart-notice-test', 'inactive'])
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0 and not notifications.notices, 'hidden observer emitted a redundant banner'
+finally:
+    peer.terminate()
+    peer.wait(timeout=5)
+pump(2, lambda: not bus.name_has_owner(visible_name))
+assert not bus.name_has_owner(visible_name)
+# A vanished peer and a different version must not swallow a real notice.
+other_name = 'ch.spacefun.Tuxupdate.RestartVisible.v20261226220551'
+bus.request_name(other_name)
+try:
+    notifications.notices.clear()
+    p = subprocess.Popen(['build/monitor-test', '--background-check', '--restart-notice-test', 'inactive'])
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0 and len(notifications.notices) == 1
+finally:
+    bus.release_name(other_name)
 target.notice_delay = False
 notifications.notices.clear()
 p = subprocess.Popen(['build/monitor-test', '--background-check', '--generic-notice-test'])

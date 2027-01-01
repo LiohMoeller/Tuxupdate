@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -11,11 +12,15 @@ Kirigami.ApplicationWindow {
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.Titles
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
 
-    // Only the active, visible update status page can replace a restart notice.
+    // Plasma Mobile may briefly move focus between the application window
+    // and one of its own surfaces. ApplicationActive is also a positive
+    // foreground signal; never use visibility alone for an inactive app.
     Binding {
         target: updateBackend
         property: "foregroundStatusVisible"
-        value: root.visible && root.active && root.pageStack.currentItem?.objectName === "updatesPage" &&
+        value: root.visible && root.visibility !== Window.Minimized &&
+               (root.active || Qt.application.state === Qt.ApplicationActive) &&
+               root.pageStack.currentItem?.objectName === "updatesPage" &&
                (!root.globalDrawer.modal || !root.globalDrawer.drawerOpen) &&
                !confirmDialog.visible && !rebootDialog.visible
     }
