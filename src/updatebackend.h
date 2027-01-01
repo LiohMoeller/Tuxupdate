@@ -95,8 +95,10 @@ private:
     void setError(const QString&);
     void setCheckError(bool offline, const QString &details = {});
     void beginCheck(bool manual);
-    void probeNetwork(bool active, bool retryProtocol);
-    void checkNew(bool retryProtocol);
+    void probeNetwork(bool active);
+    void checkNew();
+    bool retryCheck();
+    static int checkRetryDelay(int completed);
     static int retryDelay(int completed);
     static bool retryableDownloadFailure(int status);
     void clearDownloadRetry();
@@ -130,6 +132,7 @@ private:
     bool m_foregroundStatusVisible = false;
     QString m_rebootVersion;
     uint m_networkState = 0;
+    int m_checkRetries = 0;
     bool m_checking = false, m_checkSucceeded = false, m_checkFailed = false, m_offline = false;
     bool m_busy = false, m_rebootRequired = false, m_recoveryAttempted = false;
 };

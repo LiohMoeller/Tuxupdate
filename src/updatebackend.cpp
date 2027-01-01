@@ -274,6 +274,9 @@ bool UpdateBackend::networkAllowsAutomaticDownload() const {
     const auto paths=qdbus_cast<QList<QDBusObjectPath>>(active.value<QDBusArgument>());
     for(const auto &connection:paths){
         const auto object=connection.path();
+        // Default routes can appear before activation finishes. Never start
+        // an automatic download on an activating/deactivating connection.
+        if(property(object,"org.freedesktop.NetworkManager.Connection.Active","State").toUInt()!=2)continue;
         const auto defaultRoute=property(object,"org.freedesktop.NetworkManager.Connection.Active","Default");
         if(!defaultRoute.toBool() &&
            !property(object,"org.freedesktop.NetworkManager.Connection.Active","Default6").toBool())continue;
@@ -317,25 +320,39 @@ void UpdateBackend::beginCheck(bool manual) {
     if(m_busy||m_checking||m_rebootRequired)return;
     m_checking=true;m_checkSucceeded=false;m_checkFailed=false;m_offline=false;
     m_error.clear();m_errorDetails.clear();m_availableVersion.clear();m_verifiedDownloadVersion.clear();m_releaseNotes.clear();
+    m_checkRetries=0;
     m_status=tr("Checking for updates…");emit stateChanged();
-    probeNetwork(manual,manual);
+    probeNetwork(manual);
 }
-void UpdateBackend::checkNew(bool retryProtocol) {
-    call(path,iface,"CheckNew",{},[this,retryProtocol](const QDBusMessage&r){
+int UpdateBackend::checkRetryDelay(int completed) {
+    constexpr int delays[]={1000,2000,4000,8000};
+    return completed>=0&&completed<4?delays[completed]:0;
+}
+bool UpdateBackend::retryCheck() {
+    const int delay=checkRetryDelay(m_checkRetries);
+    if(!delay||!m_checking||m_rebootRequired)return false;
+    ++m_checkRetries;
+    // Keep the original search in progress. Never overlap calls or start
+    // a new search just because NetworkManager changed state meanwhile.
+    QTimer::singleShot(delay,this,[this]{
+        if(!m_checking)return;
+        if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
+        probeNetwork(true);
+    });
+    return true;
+}
+void UpdateBackend::checkNew() {
+    call(path,iface,"CheckNew",{},[this](const QDBusMessage&r){
         if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
         if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="s"||r.arguments().size()!=1){
             // A reconnect may precede recovery of the update transport.
-            // Retry a protocol error once, with a new connectivity probe.
+            // Retry only the read-only search, never an unverified download.
+            // EPROTO can also be genuine: expose the final failure after a
+            // bounded shared retry budget and keep authentication errors visible.
             const bool protocolError=r.type()==QDBusMessage::ErrorMessage &&
-                (r.errorMessage().contains("Protocol error",Qt::CaseInsensitive) ||
+                (r.errorMessage().trimmed().compare("Protocol error",Qt::CaseInsensitive)==0 ||
                  r.errorName()=="System.Error.EPROTO");
-            if(retryProtocol && protocolError){
-                QTimer::singleShot(1000,this,[this]{
-                    if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
-                    probeNetwork(true,false);
-                });
-                return;
-            }
+            if(protocolError&&retryCheck())return;
             setCheckError(m_networkState==10||m_networkState==20,
                           r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());
             return;
@@ -382,18 +399,18 @@ void UpdateBackend::checkNew(bool retryProtocol) {
         });
     });
 }
-void UpdateBackend::probeNetwork(bool active, bool retryProtocol) {
+void UpdateBackend::probeNetwork(bool active) {
     // An explicit click requests a fresh connectivity check rather than just
     // reading the last known state. Never enable connectivity checks or add an
     // external endpoint: NM uses its own configured policy. If unavailable,
     // fall back to the State property and the real update service.
     const QString nm="org.freedesktop.NetworkManager";
     const QString nmPath="/org/freedesktop/NetworkManager";
-    const auto readState=[this,nm,nmPath,retryProtocol](uint connectivity){
+    const auto readState=[this,nm,nmPath](uint connectivity){
         auto msg=QDBusMessage::createMethodCall(nm,nmPath,"org.freedesktop.DBus.Properties","Get");
         msg.setArguments({nm,"State"});
         auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,3000),this);
-        connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,connectivity,retryProtocol]{
+        connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,connectivity]{
             const auto reply=watcher->reply();watcher->deleteLater();
             const uint state=reply.type()==QDBusMessage::ReplyMessage&&!reply.arguments().isEmpty()
                 ? reply.arguments().first().value<QDBusVariant>().variant().toUInt() : 0;
@@ -401,7 +418,14 @@ void UpdateBackend::probeNetwork(bool active, bool retryProtocol) {
             // A fresh FULL connectivity result can precede the State update.
             m_networkState=connectivity==4 ? 70 : state;
             if(m_networkState==10||m_networkState==20){setCheckError(true);return;}
-            checkNew(retryProtocol);
+            // CONNECTING means DHCP/routing may not be available yet. Wait
+            // before asking the update service; share the same bounded budget
+            // with transport retries. If NM never settles, report offline.
+            if(m_networkState==40){
+                if(retryCheck())return;
+                setCheckError(true);return;
+            }
+            checkNew();
         });
     };
     if(!active){readState(0);return;}

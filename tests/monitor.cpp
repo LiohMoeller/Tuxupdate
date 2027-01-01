@@ -61,6 +61,34 @@ struct MonitorTest {
         QTimer::singleShot(0,&backend,[&]{backend.refresh();backend.refresh();});
         return QCoreApplication::exec();
     }
+    static int downloadNetwork(bool expect) {
+        UpdateBackend backend;
+        return backend.networkAllowsAutomaticDownload()==expect?0:1;
+    }
+    static int reconnect() {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261218010101";
+        bool good=true,awaiting=false;
+        QTimer taps;
+        taps.setInterval(20);
+        QObject::connect(&taps,&QTimer::timeout,&backend,&UpdateBackend::refresh);
+        QTimer::singleShot(22000,[]{QCoreApplication::exit(2);});
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
+            if(backend.checking()){
+                awaiting=true;
+                good &= backend.errorString().isEmpty() && backend.errorDetails().isEmpty();
+                return;
+            }
+            if(!awaiting)return;
+            taps.stop();
+            good &= backend.checkSucceeded() && backend.availableVersion()=="20261220123456"
+                && backend.errorString().isEmpty() && backend.errorDetails().isEmpty()
+                && backend.m_checkRetries==4;
+            QCoreApplication::exit(good?0:1);
+        });
+        QTimer::singleShot(0,&backend,[&]{taps.start();backend.refresh();});
+        return QCoreApplication::exec();
+    }
     static int repeatedSearch() {
         UpdateBackend backend;
         backend.m_installedVersion="20261218010101";
@@ -264,6 +292,8 @@ int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     app.setOrganizationName("Test");
     if(auto i=app.arguments().indexOf("--superseded-install-test");i>=0)return MonitorTest::supersededInstall(app.arguments().value(i+1));
+    if(app.arguments().contains("--download-network-test"))return MonitorTest::downloadNetwork(app.arguments().contains("--expect-allowed"));
+    if(app.arguments().contains("--reconnect-test"))return MonitorTest::reconnect();
     if(app.arguments().contains("--repeated-search-test"))return MonitorTest::repeatedSearch();
     if(app.arguments().contains("--cleanup-check"))return MonitorTest::cleanupCheck(app.arguments().contains("--already-recovered"));
     if(app.arguments().contains("--reboot-check"))return MonitorTest::rebootCheck(app.arguments().contains("--expect-reboot"));

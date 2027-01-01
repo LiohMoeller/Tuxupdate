@@ -22,6 +22,7 @@ BLOCK = 256 * 1024
 LIMIT = 4 * 1024**3
 RESERVE = 1024**3
 STREAM_RETRIES = 3
+INITIAL_OPEN_DELAYS = (1, 2, 4)
 METHOD = "io.systemd.ResourceProvider.AcquireResource"
 PART = re.compile(r"ota-[a-f0-9]{64}\.part")
 
@@ -62,14 +63,14 @@ class Redirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_url(url, offset, validator=None):
+def open_url(url, offset, validator=None, *, timeout=45):
     headers = {"Accept-Encoding": "identity"}
     if offset or validator:
         headers["Range"] = f"bytes={offset}-"
         if validator:
             headers["If-Range"] = validator
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), Redirect()).open(
-        urllib.request.Request(url, headers=headers), timeout=45)
+        urllib.request.Request(url, headers=headers), timeout=timeout)
 
 
 def announce(out, size):
@@ -135,12 +136,34 @@ def network_failure(error):
         return False
     if isinstance(error, urllib.error.URLError):
         error = error.reason
+    # DNS may be temporarily unavailable while NetworkManager establishes
+    # a route. Permanent name errors and TLS verification still fail closed.
+    if isinstance(error, socket.gaierror):
+        return error.errno == socket.EAI_AGAIN
     return (isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead,
                                http.client.RemoteDisconnected)) or
             isinstance(error, OSError) and error.errno in {
                 errno.ECONNRESET, errno.ECONNABORTED, errno.ETIMEDOUT,
                 errno.ECONNREFUSED, errno.ENETDOWN, errno.ENETUNREACH,
                 errno.EHOSTUNREACH, errno.EPIPE})
+
+
+def open_initial(url, offset):
+    # Retry only before any Varlink header or payload has been emitted. A
+    # dropped network connection at this boundary must not look like a
+    # malformed provider response to systemd-sysupdate. All HTTP status,
+    # TLS trust, validation and disk errors remain terminal.
+    deadline = time.monotonic() + 45
+    for attempt in range(len(INITIAL_OPEN_DELAYS) + 1):
+        try:
+            return open_url(url, offset, timeout=max(0.1, deadline-time.monotonic()))
+        except (OSError, http.client.HTTPException) as error:
+            if (attempt == len(INITIAL_OPEN_DELAYS) or not network_failure(error)
+                    or time.monotonic()+INITIAL_OPEN_DELAYS[attempt] >= deadline):
+                raise
+            print(f"Retrying initial OTA connection ({attempt+1}/{len(INITIAL_OPEN_DELAYS)})",
+                  file=sys.stderr, flush=True)
+            time.sleep(INITIAL_OPEN_DELAYS[attempt])
 
 
 def check_range(response, offset, size, validator):
@@ -220,7 +243,7 @@ def transfer(url, out, cache):
     # Only the large immutable root image is cached. Never replay metadata.
     image = url.endswith((".usr.raw.xz", ".usr.raw"))
     if not cache or not image:
-        with open_url(url, 0) as response:
+        with open_initial(url, 0) as response:
             if response.status != 200:
                 raise ValueError("Unexpected response")
             identity_encoding(response)
@@ -238,12 +261,12 @@ def transfer(url, out, cache):
         prune(cache, path)
         offset = part.seek(0, os.SEEK_END)
         try:
-            response = open_url(url, offset)
+            response = open_initial(url, offset)
         except urllib.error.HTTPError as error:
             if not offset or error.code != 416:
                 raise
             error.close()
-            response = open_url(url, 0)
+            response = open_initial(url, 0)
         with response:
             identity_encoding(response)
             if response.status == 200:

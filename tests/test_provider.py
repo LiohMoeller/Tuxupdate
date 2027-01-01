@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import os
 import socket
+import ssl
+import urllib.error
 import subprocess
 import sys
 import tempfile
@@ -26,6 +28,11 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.server.validators.append(validator)
         if self.server.on_request:
             self.server.on_request()
+        if not validator and self.server.initial_failures:
+            self.server.initial_failures -= 1
+            self.connection.shutdown(socket.SHUT_RDWR)
+            self.close_connection = True
+            return
         if validator and self.server.open_failures:
             self.server.open_failures -= 1
             self.connection.shutdown(socket.SHUT_RDWR)
@@ -78,6 +85,7 @@ class ProviderTest(unittest.TestCase):
         self.srv.cut_at = None
         self.srv.cut_resume_only = False
         self.srv.open_failures = 0
+        self.srv.initial_failures = 0
         self.srv.on_request = None
         pause = patch.object(p.time, "sleep")
         pause.start()
@@ -95,6 +103,50 @@ class ProviderTest(unittest.TestCase):
             p.transfer(self.url, io.BytesIO(), self.cache)
         self.srv.cut = False
         self.assertEqual(next(self.cache.glob("*.part")).stat().st_size, len(PAYLOAD)//2)
+
+    def test_initial_transport_retry_metadata_and_image(self):
+        for url, cache in ((self.base+"/SHA256SUMS", None), (self.url, self.cache), (self.url, None)):
+            with self.subTest(url=url, cache=cache):
+                self.srv.initial_failures = 2
+                self.srv.requests.clear()
+                out = io.BytesIO()
+                snapshots = []
+                self.srv.on_request = lambda: snapshots.append(out.getvalue())
+                try:
+                    p.transfer(url, out, cache)
+                finally:
+                    self.srv.on_request = None
+                self.assertEqual(snapshots, [b"", b"", b""])
+                header, data = out.getvalue().split(b"\0",1)
+                expected = PAYLOAD if url==self.url else (hashlib.sha256(PAYLOAD).hexdigest()+"  test_123.usr.raw\n").encode()
+                self.assertEqual(data, expected)
+                self.assertEqual(json.loads(header), {"parameters":{"size":len(expected)}})
+                self.assertEqual(self.srv.requests, [None]*3)
+
+    def test_initial_transport_persistent_failure_no_varlink_header(self):
+        self.srv.initial_failures = len(p.INITIAL_OPEN_DELAYS)+1
+        out = io.BytesIO()
+        with self.assertRaises(OSError):
+            p.transfer(self.url, out, self.cache)
+        self.assertEqual(out.getvalue(), b"")
+        self.assertEqual(len(self.srv.requests), len(p.INITIAL_OPEN_DELAYS)+1)
+
+    def test_initial_http_404_not_retried(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            p.transfer(self.base+"/missing", io.BytesIO(), None)
+        self.assertEqual(len(self.srv.requests), 1)
+
+    def test_initial_dns_temporary_vs_permanent_and_tls(self):
+        temporary = urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN,"temporary failure"))
+        permanent = urllib.error.URLError(socket.gaierror(socket.EAI_NONAME,"unknown host"))
+        tls = urllib.error.URLError(ssl.SSLCertVerificationError(1,"certificate verify failed"))
+        with patch.object(p,"open_url",side_effect=[temporary,temporary,"connected"]) as call:
+            self.assertEqual(p.open_initial(self.url,0),"connected")
+            self.assertEqual(call.call_count,3)
+        for error in (permanent,tls,ValueError("invalid resource"),PermissionError("denied")):
+            with self.subTest(error=error), patch.object(p,"open_url",side_effect=error) as call:
+                with self.assertRaises(type(error)): p.open_initial(self.url,0)
+                self.assertEqual(call.call_count,1)
 
     def test_in_stream_resume(self):
         self.srv.cut_count = 1
