@@ -4,6 +4,7 @@
 #include <QDBusArgument>
 #include <QDBusObjectPath>
 #include <QDBusInterface>
+#include <QDBusConnectionInterface>
 #include <QDBusReply>
 #include <QFile>
 #include <QDir>
@@ -15,6 +16,7 @@
 #include <QJsonArray>
 #include <QDateTime>
 #include <QLocale>
+#include <QRegularExpression>
 #include <QEventLoop>
 #include <QTimer>
 #include <QUrl>
@@ -66,9 +68,40 @@ void UpdateBackend::sendNotification(const QString &title,const QString &body,st
         done(reply.type()==QDBusMessage::ReplyMessage&&reply.signature()=="u");
     });
 }
+UpdateBackend::~UpdateBackend(){
+    if(!m_visibleRestartService.isEmpty())
+        QDBusConnection::sessionBus().unregisterService(m_visibleRestartService);
+}
+QString UpdateBackend::visibleRestartService(const QString &version){
+    // OTA versions are UTC timestamps. Only a verified exact version is
+    // advertised, never a generic "window exists" or an acquired candidate.
+    static const QRegularExpression timestamp(QStringLiteral("^[0-9]{14}$"));
+    if(!timestamp.match(version).hasMatch())return {};
+    return QStringLiteral("ch.spacefun.Tuxupdate.RestartVisible.v")+version;
+}
+void UpdateBackend::syncVisibleRestart(){
+    const QString desired=(m_foregroundStatusVisible&&m_rebootRequired)
+            ?visibleRestartService(m_rebootVersion):QString();
+    if(desired==m_visibleRestartService)return;
+    auto session=QDBusConnection::sessionBus();
+    if(!m_visibleRestartService.isEmpty()){
+        session.unregisterService(m_visibleRestartService);
+        m_visibleRestartService.clear();
+    }
+    if(!desired.isEmpty()&&session.registerService(desired))m_visibleRestartService=desired;
+}
+bool UpdateBackend::restartVisibleElsewhere(const QString &version) const {
+    const auto name=visibleRestartService(version);
+    if(name.isEmpty())return false;
+    auto session=QDBusConnection::sessionBus();
+    if(!session.interface())return false;
+    const QDBusReply<bool> reply=session.interface()->isServiceRegistered(name);
+    return reply.isValid()&&reply.value();
+}
 void UpdateBackend::setForegroundStatusVisible(bool visible){
     if(m_foregroundStatusVisible==visible)return;
     m_foregroundStatusVisible=visible;
+    syncVisibleRestart();
     emit foregroundStatusVisibleChanged();
 }
 bool UpdateBackend::keepAliveForCompletion() const {
@@ -94,7 +127,10 @@ void UpdateBackend::announceRestart(const QString &version,std::function<void()>
     };
     // An active visible Updates page already displays the actual restart
     // state. Treat that as communicated; do not emit a redundant banner.
-    if(m_foregroundStatusVisible||!notificationsEnabled()){
+    // A hidden observer from a previously closed window must not win the
+    // race against a reopened foreground window presenting this same version.
+    syncVisibleRestart();
+    if(m_foregroundStatusVisible||restartVisibleElsewhere(version)||!notificationsEnabled()){
         remember();done();return;
     }
     // Keep a closed window's observer alive until the notification service
@@ -147,13 +183,17 @@ void UpdateBackend::checkPendingReboot(std::function<void()> done){
         }
         // Publish the authoritative state before deciding how to announce it.
         emit stateChanged();
+        syncVisibleRestart();
         const auto complete=[this,done]{
             --m_pendingRebootChecks;
             if(done)done();
             emit stateChanged();
         };
         if(!installed){complete();return;}
-        QTimer::singleShot(0,this,[this,version,complete]{announceRestart(version,complete);});
+        // Allow the compositor focus transition and the newly rendered
+        // restart page (including another UI instance) to settle. This is
+        // bounded: a genuinely background/closed app still gets its notice.
+        QTimer::singleShot(800,this,[this,version,complete]{announceRestart(version,complete);});
     };
     call(manager,managerIface,"ListJobs",{},[this,finish](const QDBusMessage &jobs){
         if(!jobsIdle(jobs)){finish(false);return;}
@@ -273,6 +313,9 @@ bool UpdateBackend::networkAllowsAutomaticDownload() const {
     const auto paths=qdbus_cast<QList<QDBusObjectPath>>(active.value<QDBusArgument>());
     for(const auto &connection:paths){
         const auto object=connection.path();
+        // Default routes can appear before activation finishes. Never start
+        // an automatic download on an activating/deactivating connection.
+        if(property(object,"org.freedesktop.NetworkManager.Connection.Active","State").toUInt()!=2)continue;
         const auto defaultRoute=property(object,"org.freedesktop.NetworkManager.Connection.Active","Default");
         if(!defaultRoute.toBool() &&
            !property(object,"org.freedesktop.NetworkManager.Connection.Active","Default6").toBool())continue;
@@ -316,25 +359,39 @@ void UpdateBackend::beginCheck(bool manual) {
     if(m_busy||m_checking||m_rebootRequired)return;
     m_checking=true;m_checkSucceeded=false;m_checkFailed=false;m_offline=false;
     m_error.clear();m_errorDetails.clear();m_availableVersion.clear();m_verifiedDownloadVersion.clear();m_releaseNotes.clear();
+    m_checkRetries=0;
     m_status=tr("Checking for updates…");emit stateChanged();
-    probeNetwork(manual,manual);
+    probeNetwork(manual);
 }
-void UpdateBackend::checkNew(bool retryProtocol) {
-    call(path,iface,"CheckNew",{},[this,retryProtocol](const QDBusMessage&r){
+int UpdateBackend::checkRetryDelay(int completed) {
+    constexpr int delays[]={1000,2000,4000,8000};
+    return completed>=0&&completed<4?delays[completed]:0;
+}
+bool UpdateBackend::retryCheck() {
+    const int delay=checkRetryDelay(m_checkRetries);
+    if(!delay||!m_checking||m_rebootRequired)return false;
+    ++m_checkRetries;
+    // Keep the original search in progress. Never overlap calls or start
+    // a new search just because NetworkManager changed state meanwhile.
+    QTimer::singleShot(delay,this,[this]{
+        if(!m_checking)return;
+        if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
+        probeNetwork(true);
+    });
+    return true;
+}
+void UpdateBackend::checkNew() {
+    call(path,iface,"CheckNew",{},[this](const QDBusMessage&r){
         if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
         if(r.type()!=QDBusMessage::ReplyMessage||r.signature()!="s"||r.arguments().size()!=1){
             // A reconnect may precede recovery of the update transport.
-            // Retry a protocol error once, with a new connectivity probe.
+            // Retry only the read-only search, never an unverified download.
+            // EPROTO can also be genuine: expose the final failure after a
+            // bounded shared retry budget and keep authentication errors visible.
             const bool protocolError=r.type()==QDBusMessage::ErrorMessage &&
-                (r.errorMessage().contains("Protocol error",Qt::CaseInsensitive) ||
+                (r.errorMessage().trimmed().compare("Protocol error",Qt::CaseInsensitive)==0 ||
                  r.errorName()=="System.Error.EPROTO");
-            if(retryProtocol && protocolError){
-                QTimer::singleShot(1000,this,[this]{
-                    if(m_rebootRequired){m_checking=false;emit stateChanged();return;}
-                    probeNetwork(true,false);
-                });
-                return;
-            }
+            if(protocolError&&retryCheck())return;
             setCheckError(m_networkState==10||m_networkState==20,
                           r.errorMessage().isEmpty()?tr("System update service unavailable."):r.errorMessage());
             return;
@@ -381,18 +438,18 @@ void UpdateBackend::checkNew(bool retryProtocol) {
         });
     });
 }
-void UpdateBackend::probeNetwork(bool active, bool retryProtocol) {
+void UpdateBackend::probeNetwork(bool active) {
     // An explicit click requests a fresh connectivity check rather than just
     // reading the last known state. Never enable connectivity checks or add an
     // external endpoint: NM uses its own configured policy. If unavailable,
     // fall back to the State property and the real update service.
     const QString nm="org.freedesktop.NetworkManager";
     const QString nmPath="/org/freedesktop/NetworkManager";
-    const auto readState=[this,nm,nmPath,retryProtocol](uint connectivity){
+    const auto readState=[this,nm,nmPath](uint connectivity){
         auto msg=QDBusMessage::createMethodCall(nm,nmPath,"org.freedesktop.DBus.Properties","Get");
         msg.setArguments({nm,"State"});
         auto *watcher=new QDBusPendingCallWatcher(m_bus.asyncCall(msg,3000),this);
-        connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,connectivity,retryProtocol]{
+        connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,connectivity]{
             const auto reply=watcher->reply();watcher->deleteLater();
             const uint state=reply.type()==QDBusMessage::ReplyMessage&&!reply.arguments().isEmpty()
                 ? reply.arguments().first().value<QDBusVariant>().variant().toUInt() : 0;
@@ -400,7 +457,14 @@ void UpdateBackend::probeNetwork(bool active, bool retryProtocol) {
             // A fresh FULL connectivity result can precede the State update.
             m_networkState=connectivity==4 ? 70 : state;
             if(m_networkState==10||m_networkState==20){setCheckError(true);return;}
-            checkNew(retryProtocol);
+            // CONNECTING means DHCP/routing may not be available yet. Wait
+            // before asking the update service; share the same bounded budget
+            // with transport retries. If NM never settles, report offline.
+            if(m_networkState==40){
+                if(retryCheck())return;
+                setCheckError(true);return;
+            }
+            checkNew();
         });
     };
     if(!active){readState(0);return;}
@@ -542,8 +606,28 @@ void UpdateBackend::submitJob(const QString &method){
     if(method!="Install"){submit();return;}
     const QString expected=m_jobVersion;
     call(path,iface,"CheckNew",{},[this,expected,submit](const QDBusMessage &reply){
-        if(reply.type()!=QDBusMessage::ReplyMessage||reply.signature()!="s"||reply.arguments().size()!=1||
-           expected.isEmpty()||m_jobVersion!=expected||reply.arguments().first().toString()!=expected){
+        const bool valid=reply.type()==QDBusMessage::ReplyMessage&&reply.signature()=="s"&&reply.arguments().size()==1;
+        const QString candidate=valid?reply.arguments().first().toString():QString();
+        // A newer signed candidate appeared after we acquired the reviewed
+        // version. Refresh it without treating normal feed advancement as
+        // a failure or silently installing a different, unreviewed version.
+        static const QRegularExpression imageVersion(QStringLiteral("\\A[0-9]{14}\\z"));
+        if(valid&&imageVersion.match(expected).hasMatch()&&imageVersion.match(candidate).hasMatch()&&
+           m_jobVersion==expected&&candidate>expected){
+            m_poll.stop();
+            m_checkSucceeded=false;
+            m_status=tr("Checking for updates…");
+            m_jobPath.clear();m_jobVersion.clear();m_phase.clear();
+            m_availableVersion.clear();m_verifiedDownloadVersion.clear();m_releaseNotes.clear();
+            m_settings.remove("jobPhase");m_settings.remove("jobVersion");m_settings.remove("jobPath");
+            if(m_settings.value("downloadedVersion").toString()==expected)
+                m_settings.remove("downloadedVersion");
+            m_settings.sync();
+            m_guard.end();releaseSubmission();
+            checkPendingReboot([this]{m_busy=false;if(!m_rebootRequired)beginCheck(false);});
+            return;
+        }
+        if(!valid||expected.isEmpty()||m_jobVersion!=expected||candidate!=expected){
             m_busy=false;m_availableVersion.clear();m_releaseNotes.clear();
             m_settings.remove("jobPhase");m_settings.remove("jobVersion");m_settings.remove("jobPath");
             setError(reply.errorMessage().isEmpty()?tr("Could not start update."):reply.errorMessage());return;
@@ -584,7 +668,7 @@ void UpdateBackend::loadJob(){
         // A missing job or newer GetVersion is not proof of completion.
         m_settings.remove("jobPath");m_settings.remove("jobVersion");m_settings.remove("jobPhase");
         m_jobPath.clear();m_busy=false;
-        checkPendingReboot([this]{if(!m_rebootRequired)beginCheck(false);});
+        checkPendingReboot([this]{m_busy=false;if(!m_rebootRequired)beginCheck(false);});
     });
 }
 void UpdateBackend::pollJob(){

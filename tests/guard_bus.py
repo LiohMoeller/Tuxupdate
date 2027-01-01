@@ -122,20 +122,40 @@ assert not bus.name_has_owner(owner+'.Ready')
 class Network(dbus.service.Object):
     queries = 0
     probes = 0
+    reconnect = False
+    reconnect_queries = 0
+    download_test = False
 
     @dbus.service.method('org.freedesktop.NetworkManager', in_signature='', out_signature='u')
     def CheckConnectivity(self):
         self.probes += 1
-        if self.probes == 6:
+        if self.reconnect: return dbus.UInt32(1)
+        if self.probes == 9:
             # Missing or denied active probe must not prevent a check.
             raise dbus.DBusException('Connectivity check unavailable')
         return dbus.UInt32(1 if self.probes == 1 else 4)
 
     @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
     def Get(self, interface, name):
+        if self.download_test and (interface,name)==('org.freedesktop.NetworkManager','ActiveConnections'):
+            return dbus.Array([dbus.ObjectPath('/active/wlan')],signature='o')
         assert (interface, name) == ('org.freedesktop.NetworkManager', 'State')
         self.queries += 1
+        if self.reconnect:
+            self.reconnect_queries += 1
+            return dbus.UInt32(40 if self.reconnect_queries <= 2 else 70)
         return dbus.UInt32(20 if self.queries in (1, 3, 4) else 70)
+
+class ActiveConnection(dbus.service.Object):
+    state = 1
+    route = True
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, interface, name):
+        assert interface == 'org.freedesktop.NetworkManager.Connection.Active'
+        if name=='State': return dbus.UInt32(self.state)
+        if name in ('Default','Default6'): return dbus.Boolean(self.route)
+        if name=='Type': return '802-11-wireless'
+        raise dbus.DBusException('Unknown property')
 
 class Target(dbus.service.Object):
     checks = 0
@@ -148,15 +168,33 @@ class Target(dbus.service.Object):
     recovery_vacuums = 0
     change_before_vacuum = False
     repeated_search = False
+    reconnect = False
+    reconnect_checks = 0
     repeated_checks = 0
     repeated_describes = 0
     describe_inflight = False
     overlapping_checks = 0
     notice_delay = False
+    superseded = None
+    superseded_checks = 0
+    submissions = []
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='s')
     def CheckNew(self):
         self.checks += 1
+        if self.reconnect:
+            self.reconnect_checks += 1
+            assert network.reconnect_queries >= 3, "CheckNew before network settled"
+            if self.reconnect_checks <= 2: raise dbus.DBusException("Protocol error")
+            return "20261220123456"
+        if self.superseded is not None:
+            self.superseded_checks += 1
+            if self.superseded == 'denied':
+                raise dbus.DBusException('Permission denied')
+            if self.superseded == 'invalid': return 'bad-version'
+            if self.superseded == 'backward': return '20261224220551'
+            if self.superseded == 'empty': return ''
+            return '20261226220551'
         if self.repeated_search:
             self.repeated_checks += 1
             if self.describe_inflight: self.overlapping_checks += 1
@@ -167,13 +205,23 @@ class Target(dbus.service.Object):
             return '20261226220551' if self.change_before_vacuum or self.vacuums > self.recovery_vacuums else '20261225220551'
         if self.force_equal:
             return '20261220123456'
-        if self.checks in (2, 4, 5):
+        if self.checks in (2, 4, 5, 6, 7, 8):
             raise dbus.DBusException('Protocol error')
         if self.checks == 1:
             return '20261220123456'
-        if self.checks == 6:
+        if self.checks == 9:
             return '20261220123456'  # equals the installed version injected by monitor-test
         return ''
+
+    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='sto')
+    def Install(self, version, flags):
+        self.submissions.append(('install', str(version)))
+        raise dbus.DBusException('Unexpected install')
+
+    @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='sto')
+    def Acquire(self, version, flags):
+        self.submissions.append(('acquire', str(version)))
+        raise dbus.DBusException('Unexpected acquire')
 
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='', out_signature='uu')
     def Vacuum(self):
@@ -189,6 +237,16 @@ class Target(dbus.service.Object):
     @dbus.service.method('org.freedesktop.sysupdate1.Target', in_signature='st', out_signature='s',
                          async_callbacks=('reply', 'error'))
     def Describe(self, version, flags, reply, error):
+        if self.superseded is not None:
+            if flags == 0:
+                assert version == '20261226220551'
+                reply(json.dumps(dict(changelogUrls=['https://example.invalid/newer'])))
+            else:
+                assert version == '20261225220551' and flags == 1
+                reply(json.dumps(dict(version=version, installed=True,
+                    pending=self.superseded != 'reboot', partial=False,
+                    incomplete=False, obsolete=False, protected=False)))
+            return
         if self.repeated_search:
             assert version == '20261220123456' and flags == 0
             self.repeated_describes += 1
@@ -222,7 +280,30 @@ bus.request_name('org.freedesktop.NetworkManager')
 p = subprocess.Popen(['build/monitor-test', '--background-check', '--check-test'])
 pump(27, lambda: p.poll() is not None)
 assert p.poll() == 0, 'offline, reconnect, transient and persistent protocol errors, and fallback must work'
-assert network.queries == 7 and network.probes == 6 and target.checks == 6, 'manual checks must re-probe and protocol retries must be bounded'
+assert network.queries == 10 and network.probes == 9 and target.checks == 9, 'manual checks must re-probe and protocol retries must be bounded'
+
+# Real WLAN transition: two CONNECTING observations before a route is ready,
+# and two short EPROTO responses after that. All share one retry budget.
+network.reconnect = target.reconnect = True
+p = subprocess.Popen(['build/monitor-test', '--background-check', '--reconnect-test'])
+pump(23, lambda: p.poll() is not None)
+assert p.poll() == 0, 'WLAN connection transition must recover within one search'
+assert network.reconnect_queries == 5 and target.reconnect_checks == 3
+network.reconnect = target.reconnect = False
+
+# An activating Wi-Fi default route must never be treated as download-ready.
+# A fully activated default WLAN remains eligible; no route or deactivation
+# must remain ineligible. Use the actual backend over the private D-Bus.
+active_connection = ActiveConnection(bus, '/active/wlan')
+network.download_test = True
+for state, route, expected in ((1, True, False), (2, True, True), (2, False, False), (3, True, False)):
+    active_connection.state, active_connection.route = state, route
+    args = ['build/monitor-test', '--background-check', '--download-network-test']
+    if expected: args.append('--expect-allowed')
+    p = subprocess.Popen(args)
+    pump(7, lambda: p.poll() is not None)
+    assert p.poll() == 0, f'unsafe download network policy: {state=} {route=}'
+network.download_test = False
 
 # Exercise the real public refresh() entry point while Describe is delayed,
 # then optional metadata failure, real CheckNew error and successful recovery.
@@ -279,7 +360,7 @@ jobs.clear()
 # are deliberately not suppressed by this restart-only rule.
 target.local_state = complete
 target.notice_delay = True
-for scenario, expected in (('visible', 0), ('inactive', 1), ('closing', 1),
+for scenario, expected in (('visible', 0), ('focus-settles', 0), ('inactive', 1), ('closing', 1),
                            ('disabled', 0), ('failed-then-retry', 2)):
     notifications.notices.clear()
     notifications.fail_next = scenario == 'failed-then-retry'
@@ -288,11 +369,54 @@ for scenario, expected in (('visible', 0), ('inactive', 1), ('closing', 1),
     assert p.poll() == 0, f'restart notification lifecycle: {scenario}'
     assert len(notifications.notices) == expected, (scenario, notifications.notices)
     assert all(title == 'Restart required' for title, body in notifications.notices)
+# The old observer can continue running after the window is closed. A new
+# visible window must suppress its duplicate restart banner for this exact
+# verified version, even with distinct per-process local settings in the test.
+visible_name = 'ch.spacefun.Tuxupdate.RestartVisible.v20261225220551'
+notifications.notices.clear()
+peer = subprocess.Popen(['build/monitor-test', '--background-check', '--visible-restart-peer'])
+try:
+    pump(5, lambda: bus.name_has_owner(visible_name) or peer.poll() is not None)
+    assert peer.poll() is None and bus.name_has_owner(visible_name), 'visible peer did not reconcile real state'
+    p = subprocess.Popen(['build/monitor-test', '--background-check', '--restart-notice-test', 'inactive'])
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0 and not notifications.notices, 'hidden observer emitted a redundant banner'
+finally:
+    peer.terminate()
+    peer.wait(timeout=5)
+pump(2, lambda: not bus.name_has_owner(visible_name))
+assert not bus.name_has_owner(visible_name)
+# A vanished peer and a different version must not swallow a real notice.
+other_name = 'ch.spacefun.Tuxupdate.RestartVisible.v20261226220551'
+bus.request_name(other_name)
+try:
+    notifications.notices.clear()
+    p = subprocess.Popen(['build/monitor-test', '--background-check', '--restart-notice-test', 'inactive'])
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0 and len(notifications.notices) == 1
+finally:
+    bus.release_name(other_name)
 target.notice_delay = False
 notifications.notices.clear()
 p = subprocess.Popen(['build/monitor-test', '--background-check', '--generic-notice-test'])
 pump(6, lambda: p.poll() is not None)
 assert p.poll() == 0 and [n[0] for n in notifications.notices] == ['Update ready to install']
+
+# Newer reviewed-feed candidate supersedes the acquired one. A genuine
+# pending installed image still wins; invalid, empty, backwards and denied
+# replies stay errors. Neither candidate may be silently installed.
+for scenario in ('newer', 'reboot', 'invalid', 'backward', 'empty', 'denied'):
+    target.superseded = scenario
+    target.superseded_checks = 0
+    target.submissions.clear()
+    p = subprocess.Popen(['build/monitor-test', '--background-check',
+                          '--superseded-install-test', scenario])
+    pump(11, lambda: p.poll() is not None)
+    assert p.poll() == 0, f'superseded install: {scenario}'
+    assert not target.submissions, (scenario, target.submissions)
+    assert target.superseded_checks == (2 if scenario == 'newer' else 1)
+    assert not bus.name_has_owner('ch.spacefun.Tuxupdate.Submission')
+target.superseded = None
 
 # Confirm actual backend never vacuums without authoritative partial state,
 # an idle native job list, and the one-shot recovery budget. Mock a changed

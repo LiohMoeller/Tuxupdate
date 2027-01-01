@@ -61,6 +61,34 @@ struct MonitorTest {
         QTimer::singleShot(0,&backend,[&]{backend.refresh();backend.refresh();});
         return QCoreApplication::exec();
     }
+    static int downloadNetwork(bool expect) {
+        UpdateBackend backend;
+        return backend.networkAllowsAutomaticDownload()==expect?0:1;
+    }
+    static int reconnect() {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261218010101";
+        bool good=true,awaiting=false;
+        QTimer taps;
+        taps.setInterval(20);
+        QObject::connect(&taps,&QTimer::timeout,&backend,&UpdateBackend::refresh);
+        QTimer::singleShot(22000,[]{QCoreApplication::exit(2);});
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
+            if(backend.checking()){
+                awaiting=true;
+                good &= backend.errorString().isEmpty() && backend.errorDetails().isEmpty();
+                return;
+            }
+            if(!awaiting)return;
+            taps.stop();
+            good &= backend.checkSucceeded() && backend.availableVersion()=="20261220123456"
+                && backend.errorString().isEmpty() && backend.errorDetails().isEmpty()
+                && backend.m_checkRetries==4;
+            QCoreApplication::exit(good?0:1);
+        });
+        QTimer::singleShot(0,&backend,[&]{taps.start();backend.refresh();});
+        return QCoreApplication::exec();
+    }
     static int repeatedSearch() {
         UpdateBackend backend;
         backend.m_installedVersion="20261218010101";
@@ -146,6 +174,11 @@ struct MonitorTest {
         QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
         QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
             if(backend.rebootRequired()&&backend.keepAliveForCompletion())sawPending=true;
+            if(sawPending&&scenario=="focus-settles"&&completed==0&&!backend.foregroundStatusVisible()){
+                // A compositor focus transition can arrive after the real
+                // installed state. It must settle before a restart banner.
+                QTimer::singleShot(100,&backend,[&]{backend.setForegroundStatusVisible(true);});
+            }
             if(!backend.rebootRequired()||backend.keepAliveForCompletion())return;
             if(!sawPending||backend.progress()!=100||backend.progressIndeterminate()){QCoreApplication::exit(1);return;}
             const bool acknowledged=backend.m_settings.value("notifiedRebootVersion").toString()==backend.m_jobVersion;
@@ -165,6 +198,16 @@ struct MonitorTest {
             if(!backend.keepAliveForCompletion())QCoreApplication::exit(1);
             if(scenario=="closing")QTimer::singleShot(25,&backend,[&]{backend.setForegroundStatusVisible(false);});
         });
+        return QCoreApplication::exec();
+    }
+    static int visibleRestartPeer() {
+        UpdateBackend backend;
+        backend.m_installedVersion="20261224122430";
+        backend.setForegroundStatusVisible(true);
+        // Independently reconcile authoritative installed state on the real
+        // private D-Bus. Keep the second UI observer alive for the test.
+        QTimer::singleShot(20000,[]{QCoreApplication::exit(0);});
+        QTimer::singleShot(0,&backend,[&]{backend.checkPendingReboot();});
         return QCoreApplication::exec();
     }
     static int genericNotice() {
@@ -191,6 +234,45 @@ struct MonitorTest {
         // Exercise the pre-submission state machine after its outer lock/guard.
         // The mock changes CheckNew after a valid Vacuum, so no retry may submit.
         QTimer::singleShot(0,&backend,[&]{backend.prepareJob("Install");});
+        return QCoreApplication::exec();
+    }
+    static int supersededInstall(const QString &scenario) {
+        UpdateBackend backend;
+        const QString old="20261225220551", newer="20261226220551";
+        backend.m_installedVersion="20261224122430";
+        backend.m_jobVersion=old;
+        backend.m_availableVersion=old;
+        backend.m_verifiedDownloadVersion=old;
+        backend.m_releaseNotes="Old release notes";
+        backend.m_checkSucceeded=true;
+        backend.m_settings.setValue("downloadedVersion",old);
+        backend.m_settings.setValue("jobVersion",old);
+        backend.m_settings.setValue("jobPhase","Install");
+        // Exercise the real pre-Install D-Bus guard, with its actual
+        // submission lock held, without installing any real image.
+        backend.m_submitting=QDBusConnection::sessionBus().registerService("ch.spacefun.Tuxupdate.Submission");
+        if(!backend.m_submitting)return 3;
+        QTimer::singleShot(10000,[]{QCoreApplication::exit(2);});
+        QObject::connect(&backend,&UpdateBackend::stateChanged,[&]{
+            if(backend.busy()||backend.checking())return;
+            if(scenario=="newer" && !backend.checkSucceeded() && backend.errorString().isEmpty())return;
+            if(scenario=="reboot" && !backend.rebootRequired() && backend.errorString().isEmpty())return;
+            bool good=!backend.m_submitting && !backend.m_settings.contains("jobVersion")
+                && !backend.m_settings.contains("jobPhase");
+            if(scenario=="newer"){
+                good &= backend.checkSucceeded() && backend.availableVersion()==newer
+                    && backend.errorString().isEmpty() && !backend.downloadReady()
+                    && !backend.m_settings.contains("downloadedVersion")
+                    && backend.releaseNotes().contains("https://example.invalid/newer");
+            }else if(scenario=="reboot"){
+                good &= backend.rebootRequired() && !backend.updateAvailable()
+                    && backend.errorString().isEmpty();
+            }else{
+                good &= !backend.errorString().isEmpty() && !backend.rebootRequired();
+            }
+            QCoreApplication::exit(good?0:1);
+        });
+        QTimer::singleShot(0,&backend,[&]{backend.submitJob("Install");});
         return QCoreApplication::exec();
     }
     static int backgroundEqual() {
@@ -224,10 +306,14 @@ int main(int argc,char **argv) {
     qputenv("XDG_CONFIG_HOME",config.path().toUtf8());
     QCoreApplication app(argc,argv);
     app.setOrganizationName("Test");
+    if(auto i=app.arguments().indexOf("--superseded-install-test");i>=0)return MonitorTest::supersededInstall(app.arguments().value(i+1));
+    if(app.arguments().contains("--download-network-test"))return MonitorTest::downloadNetwork(app.arguments().contains("--expect-allowed"));
+    if(app.arguments().contains("--reconnect-test"))return MonitorTest::reconnect();
     if(app.arguments().contains("--repeated-search-test"))return MonitorTest::repeatedSearch();
     if(app.arguments().contains("--cleanup-check"))return MonitorTest::cleanupCheck(app.arguments().contains("--already-recovered"));
     if(app.arguments().contains("--reboot-check"))return MonitorTest::rebootCheck(app.arguments().contains("--expect-reboot"));
     if(auto i=app.arguments().indexOf("--restart-notice-test");i>=0)return MonitorTest::restartNotice(app.arguments().value(i+1));
+    if(app.arguments().contains("--visible-restart-peer"))return MonitorTest::visibleRestartPeer();
     if(app.arguments().contains("--generic-notice-test"))return MonitorTest::genericNotice();
     if(app.arguments().contains("--background-equal-test"))return MonitorTest::backgroundEqual();
     return app.arguments().contains("--check-test") ? MonitorTest::check() : MonitorTest::run();

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtTest
 import org.kde.kirigami as Kirigami
 import "../qml"
@@ -65,16 +66,21 @@ TestCase {
     function test_notificationContext() {
         app.showUpdates()
         app.requestActivate()
-        tryVerify(() => updateBackend.foregroundStatusVisible === (app.active && app.visible))
+        tryVerify(() => updateBackend.foregroundStatusVisible === ((app.active || Qt.application.state === Qt.ApplicationActive) && app.visible && app.visibility !== Window.Minimized))
         app.showSettings()
         tryCompare(updateBackend, "foregroundStatusVisible", false)
         app.showUpdates()
-        tryVerify(() => updateBackend.foregroundStatusVisible === (app.active && app.visible))
+        tryVerify(() => updateBackend.foregroundStatusVisible === ((app.active || Qt.application.state === Qt.ApplicationActive) && app.visible && app.visibility !== Window.Minimized))
         app.hide()
         tryCompare(updateBackend, "foregroundStatusVisible", false)
         app.show()
         app.showUpdates()
-        tryVerify(() => updateBackend.foregroundStatusVisible === (app.active && app.visible))
+        tryVerify(() => updateBackend.foregroundStatusVisible === ((app.active || Qt.application.state === Qt.ApplicationActive) && app.visible && app.visibility !== Window.Minimized))
+        app.showMinimized()
+        tryCompare(updateBackend, "foregroundStatusVisible", false)
+        app.showNormal()
+        app.showUpdates()
+        tryVerify(() => updateBackend.foregroundStatusVisible === ((app.active || Qt.application.state === Qt.ApplicationActive) && app.visible && app.visibility !== Window.Minimized))
     }
 
     function test_layout_data() {
